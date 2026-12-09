@@ -1,0 +1,61 @@
+{
+  "meta": {
+    "gpu": "NVIDIA L4 (24GB, 22.0 GiB usable)",
+    "model": "Qwen/Qwen3-8B (4-bit nf4, bnb, compute dtype bf16)",
+    "software": "torch 2.14.1+cu130, transformers 5.23, bitsandbytes>=0.46.1, attention backend sdpa",
+    "note": "TPOT measured over 12-32 greedy decode steps; peak = torch.cuda.max_memory_allocated"
+  },
+  "w1_baseline_full_logits": {
+    "description": "one-shot prefill, logits computed for the whole sequence",
+    "results": [
+      {"ctx": 4096, "prefill_tok_per_s": 2552.5, "tpot_ms": 70.36, "decode_tok_per_s": 14.21, "peak_gib": 7.74, "weights_gib": 5.98, "kv_theory_gib": 0.56},
+      {"ctx": 8192, "prefill_tok_per_s": 2423.9, "tpot_ms": 69.86, "decode_tok_per_s": 14.31, "peak_gib": 9.49, "weights_gib": 5.98, "kv_theory_gib": 1.12},
+      {"ctx": 16384, "prefill_tok_per_s": 2187.1, "tpot_ms": 70.06, "decode_tok_per_s": 14.27, "peak_gib": 12.99, "weights_gib": 5.98, "kv_theory_gib": 2.25},
+      {"ctx": 32768, "prefill_tok_per_s": 1839.9, "tpot_ms": 87.56, "decode_tok_per_s": 11.42, "peak_gib": 20.0, "weights_gib": 5.98, "kv_theory_gib": 4.5}
+    ]
+  },
+  "w1_wall_naive": {
+    "description": "contexts beyond 32K all OOM in one-shot prefill",
+    "oom": [40960, 49152, 57344, 65536, 98304, 131072]
+  },
+  "w2_logits_to_keep": {
+    "description": "logits_to_keep=1 computes logits only for the last position",
+    "logits_shape_confirmed": "[1, 1, 151936]",
+    "results": [
+      {"ctx": 32768, "peak_gib": 13.75},
+      {"ctx": 35840, "peak_gib": 14.48},
+      {"ctx": 40960, "peak_gib": 15.69},
+      {"ctx": 45056, "peak_gib": 16.66}
+    ],
+    "slope_gib_per_1k_tokens": 0.237
+  },
+  "w2_num_logits_to_keep_trap": {
+    "description": "num_logits_to_keep=1 is silently ignored in transformers 5.23: no error, full-sequence logits still computed (peak 20.01 GiB at 32K)",
+    "logits_shape_confirmed": "[1, 32768, 151936]"
+  },
+  "w3_chunked_prefill_16k": {
+    "description": "prompt fed in 16K chunks with KV cache carried over",
+    "results": [
+      {"ctx": 65536, "status": "ok", "prefill_tok_per_s": 1168.0, "total_prefill_s": 56.1, "tpot_ms": 165.28, "peak_gib": 19.6, "kv_theory_gib": 9.0}
+    ],
+    "oom": [98304, 131072],
+    "note": "98304+ OOM partly due to allocator residue from the previous run; run each target in a fresh process for clean numbers"
+  },
+  "w4_kv_fp8": {
+    "description": "transformers QuantizedCache backend=fp8 inside the chunked-prefill loop",
+    "results": [
+      {"backend": "fp8", "ctx": 65536, "status": "ok", "prefill_tok_per_s": 1132.9, "tpot_ms": 165.6, "peak_gib": 19.6}
+    ],
+    "oom": [{"backend": "fp8", "ctx": 98304, "peak_gib": 21.54}],
+    "note": "64K peak identical to bf16 (19.6 GiB) because the quantized cache defers quantisation; peak is dominated by the transient bf16 tail of the current chunk",
+    "needs_extra_package": {"quanto": "optimum-quanto", "hqq": "hqq"}
+  },
+  "environment_findings": {
+    "yarn_rope_broken_with_bnb_4bit": "rope_scaling (kwarg or config) raises TypeError: unsupported operand type(s) for ** or pow(): 'NoneType' and 'Tensor' — positions beyond native ctx (40960) must extrapolate",
+    "flash_attn_unavailable": "no prebuilt wheel for CUDA 13; source build fails — sdpa is the only backend",
+    "num_logits_to_keep_silently_ignored": "transformers 5.23 accepts the kwarg but computes full-sequence logits",
+    "bnb_does_not_quantize_deepseek_v2_moe_experts": "loading DeepSeek-V2-Lite in 4-bit OOMs at 21.76 GiB because MoE expert weights stay in bf16",
+    "device_map_auto_warmup_failure": "device_map=auto + max_memory hits a caching_allocator_warmup path failure on this transformers build",
+    "mla_already_latent_cached_in_transformers": "transformers 5.x DeepseekV2Attention writes the compressed latent (kv_lora_rank + rope_dim) to the cache and expands per-head K/V at attention time — the 30.4 KiB/token KV figure already reflects MLA compression"
+  }
+}
