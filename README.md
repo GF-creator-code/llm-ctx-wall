@@ -27,9 +27,12 @@ logits 是 KV 的 **2.2 倍**。这个发现直接改变了优化的优先级。
 | 0 | 基线 | 全序列 logits + 一次性 prefill | **33K** | 32K 峰值 20.0 GiB |
 | 1 | **logits 裁剪** | `logits_to_keep=1` | **60K**（57,344 实测 ✅） | 32K 峰值 −6.25 GiB（−31%）|
 | 2 | **chunked prefill** | 16K 分块增量 prefill | **64K ✅** | prefill 1,168 tok/s，TPOT 165 ms |
-| 3 | **FP8 KV**（部分生效） | `QuantizedCache(backend="fp8")` | 64K 不变，96K 仍 OOM | TPOT 零损失（165.6 ms）|
+| 3 | **FP8 KV** | `QuantizedCache(backend="fp8")` + 8K chunk | **~82K**（73,728 实测 ✅，81,920 OOM） | 增速 0.237→0.153 GiB/1K（KV 项减半）|
 
-累计消耗：约 4 CCU（Colab 算力单元，不到总配额的 2%）。
+累计消耗：约 5.6 CCU（Colab 算力单元，不到总配额的 3%）。
+
+**关键外推**：非 KV 线性开销约 0.083 GiB/1K token——这部分 fp8 和 MLA 都不会减少，
+是 128K 的剩余瓶颈（需要 kernel 级优化或 CPU offload）。
 
 ## 关键发现
 

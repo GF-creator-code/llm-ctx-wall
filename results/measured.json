@@ -8,24 +8,75 @@
   "w1_baseline_full_logits": {
     "description": "one-shot prefill, logits computed for the whole sequence",
     "results": [
-      {"ctx": 4096, "prefill_tok_per_s": 2552.5, "tpot_ms": 70.36, "decode_tok_per_s": 14.21, "peak_gib": 7.74, "weights_gib": 5.98, "kv_theory_gib": 0.56},
-      {"ctx": 8192, "prefill_tok_per_s": 2423.9, "tpot_ms": 69.86, "decode_tok_per_s": 14.31, "peak_gib": 9.49, "weights_gib": 5.98, "kv_theory_gib": 1.12},
-      {"ctx": 16384, "prefill_tok_per_s": 2187.1, "tpot_ms": 70.06, "decode_tok_per_s": 14.27, "peak_gib": 12.99, "weights_gib": 5.98, "kv_theory_gib": 2.25},
-      {"ctx": 32768, "prefill_tok_per_s": 1839.9, "tpot_ms": 87.56, "decode_tok_per_s": 11.42, "peak_gib": 20.0, "weights_gib": 5.98, "kv_theory_gib": 4.5}
+      {
+        "ctx": 4096,
+        "prefill_tok_per_s": 2552.5,
+        "tpot_ms": 70.36,
+        "decode_tok_per_s": 14.21,
+        "peak_gib": 7.74,
+        "weights_gib": 5.98,
+        "kv_theory_gib": 0.56
+      },
+      {
+        "ctx": 8192,
+        "prefill_tok_per_s": 2423.9,
+        "tpot_ms": 69.86,
+        "decode_tok_per_s": 14.31,
+        "peak_gib": 9.49,
+        "weights_gib": 5.98,
+        "kv_theory_gib": 1.12
+      },
+      {
+        "ctx": 16384,
+        "prefill_tok_per_s": 2187.1,
+        "tpot_ms": 70.06,
+        "decode_tok_per_s": 14.27,
+        "peak_gib": 12.99,
+        "weights_gib": 5.98,
+        "kv_theory_gib": 2.25
+      },
+      {
+        "ctx": 32768,
+        "prefill_tok_per_s": 1839.9,
+        "tpot_ms": 87.56,
+        "decode_tok_per_s": 11.42,
+        "peak_gib": 20.0,
+        "weights_gib": 5.98,
+        "kv_theory_gib": 4.5
+      }
     ]
   },
   "w1_wall_naive": {
     "description": "contexts beyond 32K all OOM in one-shot prefill",
-    "oom": [40960, 49152, 57344, 65536, 98304, 131072]
+    "oom": [
+      40960,
+      49152,
+      57344,
+      65536,
+      98304,
+      131072
+    ]
   },
   "w2_logits_to_keep": {
     "description": "logits_to_keep=1 computes logits only for the last position",
     "logits_shape_confirmed": "[1, 1, 151936]",
     "results": [
-      {"ctx": 32768, "peak_gib": 13.75},
-      {"ctx": 35840, "peak_gib": 14.48},
-      {"ctx": 40960, "peak_gib": 15.69},
-      {"ctx": 45056, "peak_gib": 16.66}
+      {
+        "ctx": 32768,
+        "peak_gib": 13.75
+      },
+      {
+        "ctx": 35840,
+        "peak_gib": 14.48
+      },
+      {
+        "ctx": 40960,
+        "peak_gib": 15.69
+      },
+      {
+        "ctx": 45056,
+        "peak_gib": 16.66
+      }
     ],
     "slope_gib_per_1k_tokens": 0.237
   },
@@ -36,19 +87,46 @@
   "w3_chunked_prefill_16k": {
     "description": "prompt fed in 16K chunks with KV cache carried over",
     "results": [
-      {"ctx": 65536, "status": "ok", "prefill_tok_per_s": 1168.0, "total_prefill_s": 56.1, "tpot_ms": 165.28, "peak_gib": 19.6, "kv_theory_gib": 9.0}
+      {
+        "ctx": 65536,
+        "status": "ok",
+        "prefill_tok_per_s": 1168.0,
+        "total_prefill_s": 56.1,
+        "tpot_ms": 165.28,
+        "peak_gib": 19.6,
+        "kv_theory_gib": 9.0
+      }
     ],
-    "oom": [98304, 131072],
+    "oom": [
+      98304,
+      131072
+    ],
     "note": "98304+ OOM partly due to allocator residue from the previous run; run each target in a fresh process for clean numbers"
   },
   "w4_kv_fp8": {
     "description": "transformers QuantizedCache backend=fp8 inside the chunked-prefill loop",
     "results": [
-      {"backend": "fp8", "ctx": 65536, "status": "ok", "prefill_tok_per_s": 1132.9, "tpot_ms": 165.6, "peak_gib": 19.6}
+      {
+        "backend": "fp8",
+        "ctx": 65536,
+        "status": "ok",
+        "prefill_tok_per_s": 1132.9,
+        "tpot_ms": 165.6,
+        "peak_gib": 19.6
+      }
     ],
-    "oom": [{"backend": "fp8", "ctx": 98304, "peak_gib": 21.54}],
+    "oom": [
+      {
+        "backend": "fp8",
+        "ctx": 98304,
+        "peak_gib": 21.54
+      }
+    ],
     "note": "64K peak identical to bf16 (19.6 GiB) because the quantized cache defers quantisation; peak is dominated by the transient bf16 tail of the current chunk",
-    "needs_extra_package": {"quanto": "optimum-quanto", "hqq": "hqq"}
+    "needs_extra_package": {
+      "quanto": "optimum-quanto",
+      "hqq": "hqq"
+    }
   },
   "environment_findings": {
     "yarn_rope_broken_with_bnb_4bit": "rope_scaling (kwarg or config) raises TypeError: unsupported operand type(s) for ** or pow(): 'NoneType' and 'Tensor' — positions beyond native ctx (40960) must extrapolate",
@@ -56,6 +134,55 @@
     "num_logits_to_keep_silently_ignored": "transformers 5.23 accepts the kwarg but computes full-sequence logits",
     "bnb_does_not_quantize_deepseek_v2_moe_experts": "loading DeepSeek-V2-Lite in 4-bit OOMs at 21.76 GiB because MoE expert weights stay in bf16",
     "device_map_auto_warmup_failure": "device_map=auto + max_memory hits a caching_allocator_warmup path failure on this transformers build",
-    "mla_already_latent_cached_in_transformers": "transformers 5.x DeepseekV2Attention writes the compressed latent (kv_lora_rank + rope_dim) to the cache and expands per-head K/V at attention time — the 30.4 KiB/token KV figure already reflects MLA compression"
+    "mla_already_latent_cached_in_transformers": "transformers 5.x DeepseekV2Attention writes the compressed latent (kv_lora_rank + rope_dim) to the cache and expands per-head K/V at attention time — the 30.4 KiB/token KV figure already reflects MLA compression",
+    "colab_tunnel_flaky": "colab exec intermittently raises 'Connection was lost'; restart-kernel and retry recovers"
+  },
+  "w4b_fp8_8k_chunks": {
+    "description": "fp8 KV + 8K chunks, descending-to-ascending sweep, fresh kernel. Deterministic OOM at the same position across all targets (not fragmentation).",
+    "per_chunk_peak": [
+      {
+        "pos": 0,
+        "peak_gib": 7.91
+      },
+      {
+        "pos": 8192,
+        "peak_gib": 9.16
+      },
+      {
+        "pos": 16384,
+        "peak_gib": 10.6
+      },
+      {
+        "pos": 24576,
+        "peak_gib": 12.03
+      },
+      {
+        "pos": 32768,
+        "peak_gib": 13.47
+      },
+      {
+        "pos": 40960,
+        "peak_gib": 14.91
+      },
+      {
+        "pos": 49152,
+        "peak_gib": 16.35
+      },
+      {
+        "pos": 57344,
+        "peak_gib": 17.78
+      },
+      {
+        "pos": 65536,
+        "peak_gib": 19.22
+      },
+      {
+        "pos": 73728,
+        "peak_gib": 20.66
+      }
+    ],
+    "oom_at": "~81920 tokens (peak ~21.5 GiB)",
+    "slope_gib_per_1k_tokens": 0.153,
+    "note": "fp8 KV accounts for 0.070 GiB/1K; remaining 0.083 GiB/1K is non-KV linear overhead (hidden states / attention buffers) that neither fp8 nor MLA reduces"
   }
 }
