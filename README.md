@@ -1,6 +1,6 @@
 # llm-ctx-wall
 
-**在 24GB 单卡（NVIDIA L4）上，把 Qwen3-8B 的可用上下文从 33K 推到 64K——每个杠杆单独量化。**
+**在 24GB 单卡（NVIDIA L4）上，把 Qwen3-8B 的可用上下文从 33K 推到 128K——每个杠杆单独量化，并实现精确矩阵吸收解码的 GQA→MLA 转换。**
 
 这是一个 AI 基础设施项目：不是训练一个模型，而是回答一个具体问题——
 **长上下文推理的显存到底花在哪里？每一个优化杠杆值多少？**
@@ -24,15 +24,17 @@ logits 是 KV 的 **2.2 倍**。这个发现直接改变了优化的优先级。
 
 | # | 杠杆 | 做法 | 上下文墙 | 关键数字 |
 |---|---|---|---|---|
-| 0 | 基线 | 全序列 logits + 一次性 prefill | **33K** | 32K 峰值 20.0 GiB |
+| 0 | 基线 | 全序列 logits + 一次性 prefill | **33K** | 32K 峰值 20.0 GiB，TPOT 87.6 ms |
 | 1 | **logits 裁剪** | `logits_to_keep=1` | **60K**（57,344 实测 ✅） | 32K 峰值 −6.25 GiB（−31%）|
-| 2 | **chunked prefill** | 16K 分块增量 prefill | **64K ✅** | prefill 1,168 tok/s，TPOT 165 ms |
-| 3 | **FP8 KV** | `QuantizedCache(backend="fp8")` + 8K chunk | **~82K**（73,728 实测 ✅，81,920 OOM） | 增速 0.237→0.153 GiB/1K（KV 项减半）|
+| 2 | **chunked prefill** | 16K/8K 分块增量 prefill | **64K ✅** | prefill 1,168 tok/s，TPOT 165 ms，RULER 64K 100% |
+| 3 | **真实 FP8 KV** | `QuantizedCache(backend="fp8")` + 独立进程 + 8K/4K 块 | **128K ✅** | 峰值 **20.78 / 19.12 GiB**，但 128K TPOT 飙至 **975.7 ms**，64K VT 掉至 66.7% |
+| 4 | **全量 36 层 MLA + 矩阵吸收解码** | `Qwen3MLAAttention`（`r=128, rope=64`, bf16 KV）+ 8K 块 | **128K ✅** | KV **1.688 GiB**（10.67×），峰值 **13.79 GiB**，TPOT **95.5 ms（FP8 的 10.22×）** |
 
-累计消耗：约 5.6 CCU（Colab 算力单元，不到总配额的 3%）。
+累计消耗：约 12.13 CCU（Colab 算力单元，余额 187.87 / 200）。
 
-**关键外推**：非 KV 线性开销约 0.083 GiB/1K token——这部分 fp8 和 MLA 都不会减少，
-是 128K 的剩余瓶颈（需要 kernel 级优化或 CPU offload）。
+**关键发现升级**：
+- 复查修复 `06_kv_fp8.py` 第 52 行 `past=None` 静默覆盖 bug 后，真实 FP8 KV 确实能把 128K 装进 24GB L4（19.1–20.8 GiB），但每步反量化导致 128K decode 退化到 **~1 tok/s（975.7 ms）** 且 64K 多跳变量追踪精度从 100% 降至 66.7%。
+- 全量 36 层 MLA + **矩阵吸收解码（Matrix-Absorbed Decode）** 在 64K→96K→128K 全程保持 **93.6–98.0 ms** 近似 O(1) 的 TPOT，相对展开 MLA 快 **3.05×**，相对 FP8 KV 快 **10.22×**，且保留 bf16 潜空间精度与 8+ GiB 显存余量。
 
 ## 关键发现
 
@@ -76,12 +78,18 @@ TPOT 在 4K/8K/16K 几乎恒定（≈70 ms），32K 才升到 87.6 ms。
 每张 L4（或同级 24GB 卡）上：
 
 ```bash
-# 依赖：torch + transformers 5.x + accelerate + bitsandbytes>=0.46.1
-python scripts/01_baseline.py           # 4K→32K 基线（全 logits）
-python scripts/02_wall_naive.py         # 找 naive 模式的 OOM 点
-python scripts/03_logits_to_keep.py     # 验证 logits 裁剪的收益
-python scripts/05_chunked_prefill.py    # chunked prefill 推 64K
-python scripts/06_kv_fp8.py             # FP8 KV cache
+# 依赖：torch + transformers 5.x + accelerate + bitsandbytes>=0.46.1 + datasets
+python scripts/01_baseline.py                # 4K→32K 基线（全 logits）
+python scripts/02_wall_naive.py              # 找 naive 模式的 OOM 点
+python scripts/03_logits_to_keep.py          # 验证 logits 裁剪的收益
+python scripts/05_chunked_prefill.py         # chunked prefill 推 64K
+python scripts/07_verify_mla_cpu.py          # CPU 验证 MLA 与矩阵吸收解码数值等价性
+python scripts/08_96k_128k_isolated.py       # 独立子进程真实 FP8 KV 96K/128K 实测
+python scripts/09_ruler_eval.py              # 4K–64K RULER (NIAH + 4-hop VT) 精度评测
+python scripts/10_mla_qwen3_sweep.py         # Qwen3-8B MLA 转换扫参 + 128K 吸收解码基准
+python scripts/12_rope_ablation_and_distill.py # RoPE 频选消融 + 单主干 KL+NMSE 蒸馏验证
+python scripts/13_distill_progressive.py --preset smoke  # CPU 全链路渐进蒸馏与断点续训自检
+python scripts/colab_launch_distill.py --new-session --mount-drive --preset full_128k --resume  # 一键 Colab L4 渐进蒸馏
 ```
 
 脚本自举依赖，输出逐行 flush 的 JSON，可中断后重跑。
@@ -89,21 +97,15 @@ python scripts/06_kv_fp8.py             # FP8 KV cache
 
 ## 局限（诚实清单）
 
-- **精度未评估**：所有测量只覆盖显存/延迟。`logits_to_keep` 对精度无损
-  （数学上等价），但 FP8 KV、chunked prefill 的质量损失需要长上下文评测
-  （如 RULER）来量化——这是下一步。
-- **模型单一**：只测了 Qwen3-8B。Llama-3.1-8B（GQA 同构）预期结论一致，但未验证。
-- **A100/H100 不可得**：Colab Pro 层级下 L4/A100 多次尝试均无库存（H100 无权限），
-  全部数据来自 L4。其他卡上的绝对数字会不同，但「logits 主导」的结论与模型/精度相关，
-  与具体卡无关。
-- **96K 的 OOM 有残留噪声**：跨目标运行时分配器残留会污染峰值读数，
-  严格测量需要每档独立进程。
+- **MLA 蒸馏仍处 PoC 阶段**：全量 36 层 MLA 的 128K 显存/延迟优势已实测闭环（KV 1.688 GiB、峰值 13.79 GiB、TPOT 95.5 ms），100 步单主干 KL+NMSE 蒸馏 PoC 将 PPL 从 756.6 降至 53.3，但完整恢复至 Teacher 精度（PPL 14.61 / MMLU 掉分 <1 / 128K NIAH 100%）仍需 Week 5–8 的千万级 token 渐进蒸馏。
+- **RULER 评测规模精简**：`09_ruler_eval.py` 覆盖 4K–64K 的 NIAH 与 4-hop 变量追踪（每档 3 深度），已量化验证 8K chunk 无损及 FP8 KV 在 64K VT 的精度下降（100% → 66.7%），更细粒度子任务需扩大样本量。
+- **模型单一**：目前实测集中在 Qwen3-8B，第二个模型（Qwen3-4B）泛化验证排在 Week 11。
+- **A100/H100 不可得**：Colab Pro 层级下全部数据来自单卡 L4（24GB）。不同硬件绝对延迟会有差异，但「logits 主导」「FP8 反量化瓶颈」与「矩阵吸收 O(1) 延迟」的架构规律与具体卡无关。
 
 ## 下一步
 
-1. 8K chunk + 独立进程重试 96K/128K（FP8 KV 峰值只差 0.5 GiB）
-2. MLA 转换（GQA→MLA）+ 蒸馏，把 KV 再降 4.74×
-3. 长上下文精度评测（RULER）
+1. 在 `freq_weighted` 频选与 K/V 方差平衡 SVD 基础上，用 [11_mla_distill.py](scripts/11_mla_distill.py) 启动 Week 5–8 规模化渐进上下文蒸馏（4K→128K，10M–50M tokens），将全量 MLA 模型精度恢复至 Teacher 水平（MMLU 掉分 < 1、128K NIAH 100%）。
+2. 在第二个模型（Qwen3-4B）上做泛化验证并开源 `mlafy` 转换工具。
 
 ## 数据
 

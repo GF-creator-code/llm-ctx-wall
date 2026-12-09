@@ -14,14 +14,15 @@
 | 事项 | 状态 |
 |---|---|
 | W1–W4b 实测（5 个 GPU 会话） | ✅ 完成 |
-| GitHub 仓库（main，2 commits） | ✅ 已推送 |
-| 测量框架（6 个可复现脚本） | ✅ 完成 |
-| 量化数据（results/measured.json） | ✅ 完成 |
-| MLA 转换实现 | ⬜ 未开始（定量依据已齐，见 §5） |
-| 长上下文精度评测（RULER） | ⬜ 未开始 |
+| W4c 96K/128K 独立进程收尾测试（08） | ✅ 完成（修复 06 第 52 行 `past=None` 静默覆盖 bug，128K 实测跑通但 FP8 TPOT 飙升至 975.7 ms） |
+| W4d RULER 长上下文精度评测（09） | ✅ 完成（4K–64K NIAH + 4-hop VT，8K chunk 无损，FP8 64K VT 掉至 66.7%） |
+| W5 MLA 层 + 矩阵吸收解码 + CPU 等价验证（07） | ✅ 完成（对照 `DeepseekV2Attention` 误差 `0.0 / 1.19e-7`，`Qwen3MLAAttention` 误差 `<5.7e-7`） |
+| W5 Qwen3-8B MLA 扫参 + RoPE 频选消融 + 128K 实测（10/12） | ✅ 完成（全量 36 层 128K：**KV 1.688 GiB、峰值 13.79 GiB、吸收 TPOT 95.5 ms = FP8 的 10.22×**） |
+| W5+ 全量 36 层单主干 KL+NMSE 蒸馏（11/12/13） | 🔄 PoC 已跑通（100 步 / 0.2M tok，11.41 GiB，PPL 756.6→53.3）；规模化 4K→128K 渐进蒸馏框架（`mla/distill.py` + `13_distill_progressive.py` + `colab_launch_distill.py`）已实现并通过 CPU 全链路自检 |
+| GitHub 仓库（main） | ✅ 已推送（含 W4c–W5 实测与 4K→128K 渐进蒸馏框架） |
 | Cloud 账单账号 + $10/月额度 | ⬜ 阻塞（需本人补地址） |
 
-算力消耗：**5.6 / 200 CCU**（约 2.7 L4 小时）。余额 194.41。
+算力消耗：**12.13 / 200 CCU**（约 6 L4 小时）。余额 **187.87**（活跃会话 0）。
 
 ## 3. 核心发现（按重要性）
 
@@ -49,44 +50,43 @@
 - 4×16K 增量 prefill，总 56.1s（1,168 tok/s），TPOT 165 ms，峰值 19.6 GiB
 - 96K/128K 仍 OOM（见 §6）
 
-### F4｜FP8 KV：后端可用，速度零损失，但峰值未降
+### F4｜FP8 KV 真实表现（修正 06 第 52 行 bug 后）：128K 可行，但暴露延迟墙与精度墙
 
-- `QuantizedCache(backend="fp8", config=cfg)` 跑通 64K，TPOT 165.6 ms（与 bf16 的 165.3 无差）
-- 64K 峰值 19.6 GiB 与 bf16 相同——**延迟量化设计**，新写入的 KV 先保留 bf16
-- 96K OOM 峰值 21.54 GiB（贴着 22.03 上限）
+- 复查发现早期 `06_kv_fp8.py` 第 52 行 `past = None` 静默覆盖了 `QuantizedCache(backend="fp8")`，W4/W4b 实测的仍是 bf16 缓存。
+- 在 `08_96k_128k_isolated.py` 启用真实 FP8 KV + 独立子进程后：
+  - **96K**：`chunk=8192` 峰值 **17.16 GiB**（`tpot=749.8 ms`）；`chunk=4096` 峰值 **15.87 GiB**（`tpot=740.0 ms`）
+  - **128K**：`chunk=8192` 峰值 **20.78 GiB**（`tpot=975.7 ms`）；`chunk=4096` 峰值 **19.12 GiB**（`tpot=977.1 ms`）
+- **RULER 精度评测（`09_ruler_eval.py`）**：4K–32K 全模式 100%（3/3）；64K 下 `bf16_chunked_8k` 在 NIAH 与 4-hop VT 仍 100%（3/3），而真实 `fp8_chunked_8k` 在 **VT 掉至 66.7%（2/3）**（最早位置 `depth=0.1` 失效）。
+- **结论**：FP8 KV 用 ~1s/tok 延迟和长距多跳掉点换取 128K 显存可行性——MLA 的核心价值由此从「省显存」升级为「**bf16 无损 + 10× 解码加速 + <14 GiB 峰值**」。
 
-### F5｜MLA 结构性节省 4.74×（已从 config 证实，待 GPU 实测）
+### F5｜全量 36 层 MLA + 矩阵吸收解码 128K 实测（单卡 L4）
 
-| | GQA（Qwen3-8B） | MLA（DeepSeek-V2-Lite） |
-|---|---|---|
-| KV/token | 144.0 KiB | **30.4 KiB** |
-| 原生上下文 | 40,960 | **163,840** |
-| 层数 | 36 | 27 |
+- `mla/attention.py` 与 `mla/qwen3_mla.py` 实现精确矩阵吸收解码（单 token 解码直接用 `torch.bmm` 在压缩潜空间 `c_kv` 上计算注意力，零 K/V 展开），CPU 对照 `DeepseekV2Attention` 误差 `1.19e-7`，`Qwen3ForCausalLM` 端到端误差 `<5.7e-7`。
+- **Qwen3-8B 全量 36 层 MLA 128K 实测（`chunk=8192`，bf16 潜空间 KV）**：
+  - `r=128, rope=64`（共享 True MLA，**10.67× 压缩**）：KV **1.688 GiB**（≤ 2 GiB ✅），prefill 峰值 **13.79 GiB**（≪ 20.4 GiB ✅），decode 峰值 **7.78 GiB**，**吸收 TPOT 95.50 ms**（64K 98.0 → 96K 93.6 → 128K 95.5 ms 全程 O(1) 持平！对比展开 MLA 291.7 ms 快 **3.05×**，对比 GQA FP8 975.7 ms 快 **10.22×**）。
+  - `r=256, rope=16`（分头 Partial-RoPE，**5.33× 压缩**）：KV **3.375 GiB**，prefill 峰值 **15.65 GiB**，decode 峰值 **9.54 GiB**，**吸收 TPOT 113.87 ms**（对比展开快 **3.54×**，对比 FP8 快 **8.57×**）。
 
-GQA 侧理论值已在 W1/W2 被实测交叉验证（偏差 <5%）。
+### F6｜Qwen3 高基数 RoPE 频率反转陷阱 & 单主干 KL 蒸馏 PoC
 
-### F6｜MLA 转换的定量立项依据
-
-FP8 KV + 8K chunk 的实测墙在 ~82K（增速 0.153 GiB/1K，其中 KV 项 0.070、
-非 KV 线性开销 0.083）。MLA 把 KV 项压到 0.015：
-
-```
-新增速 ≈ 0.098 GiB/1K  →  128K 峰值 ≈ 20.4 GiB  <  22 GiB  ✅
-```
-
-剩余 0.083 GiB/1K 的非 KV 开销 fp8 和 MLA 都无法减少，
-是 128K 的下一个瓶颈（需要 chunked prefill 已解 + kernel 级工作）。
+- **RoPE 频选消融（全量 36 层 `r=512, rope=32` 零样本 WikiText-2 PPL，Teacher=14.61）**：
+  - `norm`（按 `|q|·|k|` 范数）：**323.86**（误选低频静态异常值通道、剥离高频相邻词序 RoPE）
+  - `high_freq`（保留高频）：**71.09**（↓4.56×）
+  - `freq_weighted`（`|q|·|k|·θ`）：**54.21**（**↓5.97×**，`svd_energy=98.16%`）
+- **单主干权重共享 KL+NMSE 蒸馏 PoC（`11_mla_distill.py` / `12_rope_ablation_and_distill.py`）**：
+  - 冻结并复用同一份 4-bit 主干，通过切换 `self_attn` 在线计算 Teacher Logits 与 36 层 Attention 输出，训练峰值仅 **11.41 GiB**。
+  - 须用 **FP32 Master Weights + Linear Warmup + 温和 `lr=8e-5`**（`bf16 + lr=1e-3` 会破坏正交 RRR 初始化）；`full36_r256_rope32_high_freq` 仅 100 步（205K tokens / 7.7 分钟）即单调将 PPL 从 **756.6 → 53.3**（↓14.2×）。
 
 ## 4. 杠杆链（全部实测）
 
 | 杠杆 | 上下文墙 | 关键数字 |
 |---|---|---|
-| 基线（全 logits + 一次性 prefill） | **33K** | 32K 峰值 20.0 GiB |
+| 基线（全 logits + 一次性 prefill） | **33K** | 32K 峰值 20.0 GiB，TPOT 87.6 ms |
 | + `logits_to_keep=1` | **60K** | 32K 峰值 13.75 GiB（−31%）|
-| + chunked prefill（16K 块） | **64K ✅** | prefill 1,168 tok/s，TPOT 165 ms |
-| + FP8 KV + 8K chunk | **~82K** | 73,728 ✅ / 81,920 OOM |
+| + chunked prefill（16K/8K 块） | **64K ✅** | prefill 1,168 tok/s，TPOT 165 ms，RULER 64K 100% |
+| + 真实 FP8 KV + 独立进程（8K/4K 块） | **128K ✅** | 峰值 20.78 / 19.12 GiB，但 TPOT 飙至 **975.7 ms**，64K VT 掉至 66.7% |
+| + **全量 36 层 MLA + 矩阵吸收解码（bf16 KV）** | **128K ✅** | KV **1.688 GiB**，峰值 **13.79 GiB**，TPOT **95.5 ms（FP8 的 10.22×）** |
 
-128K 差一个 MLA（见 F6）。见 `results/measured.json`（机器可读全量数据）。
+见 `results/measured.json`（机器可读全量数据）。
 
 ## 5. 环境与资产清单
 
@@ -143,21 +143,22 @@ colab usage                          # 余额与费率
 
 定量依据见 F6。排期：
 
-| 周 | 内容 |
-|---|---|
-| 1–2 | 写 MLA 层（RoPE 解耦），CPU 上对照 `DeepseekV2Attention` 参考实现验证正确性（相同权重→相同输出，误差 <1e-4）|
-| 3–4 | Qwen3-8B 部分（1/3）层转换，32K 上测精度损失曲线；扫 latent_dim |
-| 5–8 | 全量转换 + 蒸馏（teacher=原模型），上下文 4K→128K 渐进，checkpoint/resume |
-| 9–10 | 消融：转换层数 × latent_dim × 蒸馏数据量 |
-| 11 | 泛化验证：第二个模型（Qwen3-4B）|
-| 12 | 技术报告 + `mlafy` 工具开源 + 博客 |
+| 周 | 内容 | 状态 |
+|---|---|---|
+| 1–2 | 写 MLA 层（RoPE 解耦 + 矩阵吸收解码），CPU 对照 `DeepseekV2Attention` 与 `Qwen3ForCausalLM` 验证正确性（误差 `<1e-4`）| ✅ 完成（`0.0 / 1.19e-7 / <5.7e-7`） |
+| 3–4 | Qwen3-8B 部分（1/3）与全量 36 层转换，扫 `latent_dim` + RoPE 频选消融 + 128K 系统实测 | ✅ 完成（128K KV 1.688 GiB、峰值 13.79 GiB、TPOT 95.5 ms） |
+| 5–8 | 全量转换 + 规模化渐进蒸馏（`freq_weighted` + K/V 方差平衡 SVD + 4K→128K 渐进上下文，10M–50M tokens，checkpoint/resume）| 🔄 PoC 已跑通（100 步 PPL 756.6→53.3），待规模化训练收口至 MMLU 掉分 <1 |
+| 9–10 | 消融：转换层数 × latent_dim × 蒸馏数据量 | ⬜ 待进行 |
+| 11 | 泛化验证：第二个模型（Qwen3-4B）| ⬜ 待进行 |
+| 12 | 技术报告 + `mlafy` 工具开源 + 博客 | ⬜ 待进行 |
 
-**验收**：128K 上下文、KV ≤2 GiB、峰值 ≤20.4 GiB、MMLU 掉分 <1。
+**验收**：128K 上下文（✅）、KV ≤2 GiB（✅ 实测 1.688 GiB）、峰值 ≤20.4 GiB（✅ 实测 13.79 GiB）、MMLU 掉分 <1（待规模化蒸馏达成）。
 
-### 7.2 支线（可选）
+### 7.2 支线（已完成/可选）
 
-- **RULER 精度评测**：量化 fp8 KV / chunked prefill 的精度损失（约 5 GPU-小时）
-- **96K/128K 收尾**：8K chunk + 独立进程（约 2 GPU-小时）
+- ~~**RULER 精度评测**~~：✅ 已完成（`scripts/09_ruler_eval.py`）
+- ~~**96K/128K 收尾**~~：✅ 已完成（`scripts/08_96k_128k_isolated.py`）
+- **环境说明**：`colab-cli` 在本机 SOCKS5 系统代理（`socks5://127.0.0.1:7891`）下已补装 `pysocks` 与 `python-socks`；调用 `colab exec` 时需在进程内为 `websocket._core.connect` 注入 `socks5h`（因上游 `websocket-client` 丢弃 `HTTPS_PROXY` 的 `socks5://` scheme）。
 - **$10/月额度领取**：需本人补账单地址（流程已踩通：AI Studio → Billing →
   freetrial → 香港 → 同意 → HSBC 卡 ••5887；卡在「無法完成帳單設定」，
   原因是 payments profile 缺完整地址）

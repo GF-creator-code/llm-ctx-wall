@@ -183,6 +183,175 @@
     ],
     "oom_at": "~81920 tokens (peak ~21.5 GiB)",
     "slope_gib_per_1k_tokens": 0.153,
-    "note": "fp8 KV accounts for 0.070 GiB/1K; remaining 0.083 GiB/1K is non-KV linear overhead (hidden states / attention buffers) that neither fp8 nor MLA reduces"
+    "note": "fp8 KV accounts for 0.070 GiB/1K; remaining 0.083 GiB/1K is non-KV linear overhead (hidden states / attention buffers) that neither fp8 nor MLA reduces. NOTE: In 06_kv_fp8.py line 52, `past = None` accidentally overwrote QuantizedCache(backend='fp8'); see w4c_fp8_isolated_96k_128k for true FP8 KV numbers."
+  },
+  "w4c_fp8_isolated_96k_128k": {
+    "description": "True QuantizedCache(backend='fp8') in isolated child processes per target/chunk (fixes line-52 past=None bug from 06_kv_fp8.py). 128K fits on single 24GB L4, but per-step FP8 dequantization causes severe decode TPOT degradation.",
+    "script": "scripts/08_96k_128k_isolated.py",
+    "results": [
+      {
+        "backend": "fp8",
+        "ctx": 98304,
+        "chunk": 8192,
+        "status": "ok",
+        "prefill_tok_per_s": 646.1,
+        "total_prefill_s": 152.2,
+        "tpot_ms": 749.78,
+        "peak_gib": 17.16
+      },
+      {
+        "backend": "fp8",
+        "ctx": 131072,
+        "chunk": 8192,
+        "status": "ok",
+        "prefill_tok_per_s": 500.4,
+        "total_prefill_s": 261.9,
+        "tpot_ms": 975.66,
+        "peak_gib": 20.78
+      },
+      {
+        "backend": "fp8",
+        "ctx": 98304,
+        "chunk": 4096,
+        "status": "ok",
+        "prefill_tok_per_s": 608.4,
+        "total_prefill_s": 161.6,
+        "tpot_ms": 739.95,
+        "peak_gib": 15.87
+      },
+      {
+        "backend": "fp8",
+        "ctx": 131072,
+        "chunk": 4096,
+        "status": "ok",
+        "prefill_tok_per_s": 478.4,
+        "total_prefill_s": 274.0,
+        "tpot_ms": 977.09,
+        "peak_gib": 19.12
+      }
+    ]
+  },
+  "w4d_ruler_accuracy": {
+    "description": "RULER-style S-NIAH (6-digit passkey) and 4-hop Variable Tracking (VT) across 4K-64K at depths [0.1, 0.5, 0.9] comparing bf16 one-shot, bf16 8K chunked, and true FP8 KV 8K chunked.",
+    "script": "scripts/09_ruler_eval.py",
+    "results": [
+      {"ctx": 4096, "task": "niah", "bf16_oneshot": 1.0, "bf16_chunked_8k": 1.0, "fp8_chunked_8k": 1.0},
+      {"ctx": 4096, "task": "vt", "bf16_oneshot": 1.0, "bf16_chunked_8k": 1.0, "fp8_chunked_8k": 1.0},
+      {"ctx": 16384, "task": "niah", "bf16_oneshot": 1.0, "bf16_chunked_8k": 1.0, "fp8_chunked_8k": 1.0},
+      {"ctx": 16384, "task": "vt", "bf16_oneshot": 1.0, "bf16_chunked_8k": 1.0, "fp8_chunked_8k": 1.0},
+      {"ctx": 32768, "task": "niah", "bf16_oneshot": 1.0, "bf16_chunked_8k": 1.0, "fp8_chunked_8k": 1.0},
+      {"ctx": 32768, "task": "vt", "bf16_oneshot": 1.0, "bf16_chunked_8k": 1.0, "fp8_chunked_8k": 1.0},
+      {"ctx": 65536, "task": "niah", "bf16_chunked_8k": 1.0, "fp8_chunked_8k": 1.0},
+      {"ctx": 65536, "task": "vt", "bf16_chunked_8k": 1.0, "fp8_chunked_8k": 0.667, "fp8_failure_depth": 0.1}
+    ],
+    "finding": "8K chunked prefill is lossless across 4K-64K (100% on both NIAH and VT). True FP8 KV is lossless up to 32K but drops 64K multi-hop VT from 100% to 66.7% (failing at earliest depth=0.1)."
+  },
+  "w5_mla_cpu_parity": {
+    "description": "CPU numerical parity of mla/attention.py against DeepseekV2Attention and mla/qwen3_mla.py drop-in inside Qwen3ForCausalLM (prefill, expanded decode, and exact matrix-absorbed decode).",
+    "script": "scripts/07_verify_mla_cpu.py",
+    "deepseek_v2_parity": {
+      "q_lora_rank_none": {"prefill_max_abs_diff": 0.0, "expanded_decode_max_abs_diff": 0.0, "absorbed_decode_max_abs_diff": 1.19e-7},
+      "q_lora_rank_64": {"prefill_max_abs_diff": 0.0, "expanded_decode_max_abs_diff": 0.0, "absorbed_decode_max_abs_diff": 1.19e-7}
+    },
+    "qwen3_mla_dropin": {
+      "shared_k_pe_true_absorbed_vs_expanded_diff": 5.66e-7,
+      "shared_k_pe_false_absorbed_vs_expanded_diff": 4.77e-7
+    }
+  },
+  "w5_mla_qwen3_128k_systems": {
+    "description": "Full 36-layer Qwen3-8B MLA (bf16 latent KV cache, chunk=8192) benchmarked on single 24GB L4 at 64K/96K/128K comparing exact matrix-absorbed decode vs expanded decode.",
+    "script": "scripts/10_mla_qwen3_sweep.py",
+    "results": [
+      {
+        "config": "mla_full36_r128_rope64_shared",
+        "kv_compression_ratio": 10.67,
+        "ctx": 65536,
+        "chunk": 8192,
+        "kv_cache_gib": 0.844,
+        "prefill_tok_per_s": 858.6,
+        "prefill_peak_gib": 10.14,
+        "tpot_absorbed_ms": 97.95,
+        "decode_peak_absorbed_gib": 6.9,
+        "tpot_expanded_ms": 158.36,
+        "absorption_speedup": 1.62
+      },
+      {
+        "config": "mla_full36_r128_rope64_shared",
+        "kv_compression_ratio": 10.67,
+        "ctx": 98304,
+        "chunk": 8192,
+        "kv_cache_gib": 1.266,
+        "prefill_tok_per_s": 630.2,
+        "prefill_peak_gib": 11.96,
+        "tpot_absorbed_ms": 93.58,
+        "decode_peak_absorbed_gib": 7.34,
+        "tpot_expanded_ms": 222.58,
+        "absorption_speedup": 2.38
+      },
+      {
+        "config": "mla_full36_r128_rope64_shared",
+        "kv_compression_ratio": 10.67,
+        "ctx": 131072,
+        "chunk": 8192,
+        "kv_cache_gib": 1.688,
+        "prefill_tok_per_s": 502.4,
+        "prefill_peak_gib": 13.79,
+        "tpot_absorbed_ms": 95.5,
+        "decode_peak_absorbed_gib": 7.78,
+        "tpot_expanded_ms": 291.71,
+        "absorption_speedup": 3.05,
+        "speedup_vs_gqa_fp8_tpot": 10.22
+      },
+      {
+        "config": "mla_full36_r256_rope16_perhead",
+        "kv_compression_ratio": 5.33,
+        "ctx": 131072,
+        "chunk": 8192,
+        "kv_cache_gib": 3.375,
+        "prefill_tok_per_s": 499.6,
+        "prefill_peak_gib": 15.65,
+        "tpot_absorbed_ms": 113.87,
+        "decode_peak_absorbed_gib": 9.54,
+        "tpot_expanded_ms": 403.57,
+        "absorption_speedup": 3.54,
+        "speedup_vs_gqa_fp8_tpot": 8.57
+      }
+    ]
+  },
+  "w5_mla_qwen3_ablation_and_distill_poc": {
+    "description": "Qwen3-8B WikiText-2 test PPL (8x512 tokens) under Activation-Aware RRR initialization, Partial-RoPE frequency-selection ablation, and 100-step single-backbone FP32-master KL + Layerwise-NMSE distillation PoC.",
+    "scripts": ["scripts/10_mla_qwen3_sweep.py", "scripts/11_mla_distill.py", "scripts/12_rope_ablation_and_distill.py"],
+    "teacher_wikitext2_ppl": 14.61,
+    "teacher_niah_32k_acc": 1.0,
+    "partial12_zeroshot_norm": [
+      {"kv_lora_rank": 512, "rope_dim": 32, "svd_energy": 0.9726, "ppl": 28.122},
+      {"kv_lora_rank": 256, "rope_dim": 32, "svd_energy": 0.9162, "ppl": 31.313},
+      {"kv_lora_rank": 128, "rope_dim": 32, "svd_energy": 0.8348, "ppl": 37.949}
+    ],
+    "rope_select_ablation_full36_r512_rope32": [
+      {"rope_select": "norm", "svd_energy": 0.97, "ppl": 323.857},
+      {"rope_select": "high_freq", "svd_energy": 0.9816, "ppl": 71.087},
+      {"rope_select": "freq_weighted", "svd_energy": 0.9816, "ppl": 54.212}
+    ],
+    "distill_poc_full36_r256_rope32_high_freq": {
+      "kv_compression_ratio": 4.0,
+      "kv_128k_gib": 4.5,
+      "steps": 100,
+      "tokens_seen": 204800,
+      "lr": 8e-5,
+      "peak_train_gib": 11.41,
+      "elapsed_s": 460.9,
+      "ppl_before": 756.635,
+      "ppl_after": 53.287,
+      "ppl_curve": [
+        {"step": 0, "ppl": 756.635},
+        {"step": 20, "ppl": 689.906, "attn_nmse": 2.88},
+        {"step": 40, "ppl": 375.27, "attn_nmse": 1.5246},
+        {"step": 60, "ppl": 259.145, "attn_nmse": 1.2691},
+        {"step": 80, "ppl": 60.221, "attn_nmse": 1.114},
+        {"step": 100, "ppl": 53.287, "attn_nmse": 1.1081}
+      ],
+      "note": "14.2x PPL reduction in 7.7 min (0.20M tokens) on single L4; full MMLU/NIAH recovery requires Week 5-8 multi-million-token progressive-context distillation (4K->128K) starting from freq_weighted + K/V variance-balanced SVD."
+    }
   }
 }
