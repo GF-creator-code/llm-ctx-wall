@@ -20,6 +20,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 COLAB_VENV_PY = pathlib.Path(
@@ -51,13 +52,21 @@ app()
 """
 
 
-def run_colab(args_list: list[str], check: bool = True) -> int:
+def run_colab(args_list: list[str], check: bool = True, retries: int = 3) -> int:
     py = str(COLAB_VENV_PY) if COLAB_VENV_PY.exists() else sys.executable
     cmd = [py, "-c", SOCKS_WRAPPER, *args_list]
-    proc = subprocess.run(cmd)
-    if check and proc.returncode != 0:
-        raise SystemExit(proc.returncode)
-    return proc.returncode
+    rc = 1
+    for attempt in range(1, retries + 1):
+        proc = subprocess.run(cmd)
+        rc = proc.returncode
+        if rc == 0:
+            return 0
+        if attempt < retries:
+            print(f"[launch] command {args_list[0]} failed (rc={rc}), retrying ({attempt}/{retries - 1})...", flush=True)
+            time.sleep(5)
+    if check and rc != 0:
+        raise SystemExit(rc)
+    return rc
 
 
 def bundle_mla_zip() -> pathlib.Path:
@@ -73,6 +82,7 @@ def main():
     p.add_argument("--session", default="mla-distill")
     p.add_argument("--gpu", default="L4")
     p.add_argument("--new-session", action="store_true", help="Create a fresh Colab session first")
+    p.add_argument("--restart-kernel", action="store_true", help="Restart remote kernel before exec")
     p.add_argument("--mount-drive", action="store_true", help="Mount Google Drive at /content/drive before exec")
     p.add_argument("--preset", choices=["fast_poc", "full_128k"], default="fast_poc")
     p.add_argument("--model", default="Qwen/Qwen3-8B")
@@ -99,7 +109,9 @@ def main():
     if args.mount_drive:
         run_colab(["drivemount", "-s", args.session, "/content/drive"])
 
-    run_colab(["restart-kernel", "-s", args.session])
+    if args.restart_kernel:
+        run_colab(["restart-kernel", "-s", args.session])
+        time.sleep(4)
 
     env_pairs = [
         f"DISTILL_PRESET={args.preset}",

@@ -18,11 +18,11 @@
 | W4d RULER 长上下文精度评测（09） | ✅ 完成（4K–64K NIAH + 4-hop VT，8K chunk 无损，FP8 64K VT 掉至 66.7%） |
 | W5 MLA 层 + 矩阵吸收解码 + CPU 等价验证（07） | ✅ 完成（对照 `DeepseekV2Attention` 误差 `0.0 / 1.19e-7`，`Qwen3MLAAttention` 误差 `<5.7e-7`） |
 | W5 Qwen3-8B MLA 扫参 + RoPE 频选消融 + 128K 实测（10/12） | ✅ 完成（全量 36 层 128K：**KV 1.688 GiB、峰值 13.79 GiB、吸收 TPOT 95.5 ms = FP8 的 10.22×**） |
-| W5+ 全量 36 层单主干 KL+NMSE 蒸馏（11/12/13） | 🔄 PoC 已跑通（100 步 / 0.2M tok，11.41 GiB，PPL 756.6→53.3）；规模化 4K→128K 渐进蒸馏框架（`mla/distill.py` + `13_distill_progressive.py` + `colab_launch_distill.py`）已实现并通过 CPU 全链路自检 |
-| GitHub 仓库（main） | ✅ 已推送（含 W4c–W5 实测与 4K→128K 渐进蒸馏框架） |
+| W5+ 全量 36 层单主干 KL+NMSE 蒸馏（11/12/13） | 🔄 1K→2K→4K 渐进蒸馏 `fast_poc` 已在 L4 跑通（1.76M tok，4K 训练峰值仅 **11.10 GiB**；`r=96` PPL 13067→423，MMLU 24.0% vs Teacher 68.0%）；已修复跨阶段 AdamW/LR 连续性，下一步按 `r=256` 或轻 QLoRA 扩展至千万级 token |
+| GitHub 仓库（main） | ✅ 已推送（含 W5c `fast_poc` 实测与跨阶段持久化 AdamW 修复） |
 | Cloud 账单账号 + $10/月额度 | ⬜ 阻塞（需本人补地址） |
 
-算力消耗：**12.13 / 200 CCU**（约 6 L4 小时）。余额 **187.87**（活跃会话 0）。
+算力消耗：**17.29 / 200 CCU**（约 8.5 L4 小时）。余额 **182.71**（活跃会话 0）。
 
 ## 3. 核心发现（按重要性）
 

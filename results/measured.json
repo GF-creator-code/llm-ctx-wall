@@ -353,5 +353,55 @@
       ],
       "note": "14.2x PPL reduction in 7.7 min (0.20M tokens) on single L4; full MMLU/NIAH recovery requires Week 5-8 multi-million-token progressive-context distillation (4K->128K) starting from freq_weighted + K/V variance-balanced SVD."
     }
+  },
+  "w5c_progressive_distill_fast_poc": {
+    "description": "Progressive-context (1K -> 2K -> 4K) FineWeb-Edu streaming distillation via Chunked LM-Head KL + 36-layer Attention NMSE on single 24GB L4.",
+    "script": "scripts/13_distill_progressive.py",
+    "log_file": "results/distill_r96_rope16_poc.jsonl",
+    "teacher_wikitext2_ppl": 14.61,
+    "teacher_mmlu_200_acc_pct": 68.0,
+    "runs": [
+      {
+        "config": "r160_rope64_shared1_h32_qlora32_olora16",
+        "kv_compression_ratio": 9.14,
+        "kv_128k_gib": 1.969,
+        "trainable_params_m": 82.58,
+        "init_ppl": 916.246,
+        "mean_k_pe_rel_err": 1.1122,
+        "outcome": "aborted_after_120_s1_steps",
+        "finding": "Pure-MSE Stage 0 (kl=0, lr=2e-4) + o_lora_r16 blew PPL from 916 -> 435,162; shared single k_pe head (111% init error) stalled at KL ~9.5-10 with frozen 4-bit Q."
+      },
+      {
+        "config": "r96_rope16_shared0_h32_qlora0_olora0",
+        "kv_compression_ratio": 9.14,
+        "kv_128k_gib": 1.969,
+        "trainable_params_m": 59.57,
+        "init_ppl": 13067.124,
+        "mean_k_nope_rel_err": 0.289,
+        "mean_v_rel_err": 0.5699,
+        "mean_k_pe_rel_err": 0.0133,
+        "total_tokens": 1761280,
+        "elapsed_s": 3520,
+        "peak_vram_gib": {"seq_1024": 8.36, "seq_2048": 9.27, "seq_4096": 11.1},
+        "ppl_milestones": {
+          "init": 13067.124,
+          "s0_step30_123k": 3190.276,
+          "s0_step60_246k": 2530.389,
+          "s0_step90_369k": 1211.471,
+          "s0_step120_492k": 672.548,
+          "s0_step150_614k": 439.835,
+          "s1_step100_1.43m": 423.206,
+          "s2_step40_1.76m": 429.73
+        },
+        "mmlu_200_acc_pct": {"stage1_end": 21.5, "stage2_end": 24.0},
+        "ruler_32k_acc": {"niah": 0.0, "vt": 0.0},
+        "findings": [
+          "Chunked LM-Head KL kept full 4K training peak at only 11.10 GiB on 24GB L4 (1K=8.36, 2K=9.27).",
+          "16-byte dimension alignment required for CUDA 13 bnb/cuBLAS (rope_dim=12 hit CUBLAS_STATUS_EXECUTION_FAILED; rope_dim=16 ran cleanly).",
+          "Resetting AdamW and spiking LR at stage boundaries (6.4e-6 -> 5e-5) caused transient PPL rebound (439.8 -> 645.0); fixed to single persistent AdamW + monotonic cosine schedule.",
+          "r=96 (21.3x linear bottleneck on 2048 KV dims with fully frozen 4-bit Q/O/MLP) plateaued around PPL ~423 at 1.76M tokens, whereas r=256 reached PPL 53.3 in 0.20M tokens — recommending r=256 (4.5 GiB @ 128K, still <17 GiB peak & ~8x faster than FP8) or QLoRA on Q/O/MLP + 10M-50M tokens."
+        ]
+      }
+    ]
   }
 }

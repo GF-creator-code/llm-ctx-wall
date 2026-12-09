@@ -124,66 +124,67 @@ def build_stage_presets(preset: str):
     if preset == "fast_poc":
         return [
             StageConfig(
-                name="s0_warmstart_1k",
+                name="s0_align_1k",
                 seq_len=1024,
-                steps=40,
+                steps=150,
                 grad_accum=4,
-                lr=2e-4,
-                kl_weight=0.0,
-                mse_weight=1.0,
-                ce_weight=0.0,
+                lr=8e-5,
+                kl_weight=1.0,
+                mse_weight=1.5,
+                ce_weight=0.1,
                 grad_window=0,
                 use_teacher_kl=True,
-                eval_every=20,
-                save_every=40,
+                eval_every=30,
+                save_every=30,
             ),
             StageConfig(
                 name="s1_align_2k",
                 seq_len=2048,
-                steps=200,
+                steps=100,
                 grad_accum=4,
-                lr=1.2e-4,
-                kl_weight=1.0,
-                mse_weight=1.0,
-                ce_weight=0.1,
-                grad_window=0,
-                use_teacher_kl=True,
-                eval_every=50,
-                save_every=50,
-            ),
-            StageConfig(
-                name="s2_align_4k",
-                seq_len=4096,
-                steps=80,
-                grad_accum=4,
-                lr=6e-5,
+                lr=5e-5,
                 kl_weight=1.0,
                 mse_weight=0.5,
                 ce_weight=0.1,
                 grad_window=0,
                 use_teacher_kl=True,
-                niah_mix_prob=0.15,
-                eval_every=40,
-                save_every=40,
+                niah_mix_prob=0.10,
+                eval_every=25,
+                save_every=25,
+            ),
+            StageConfig(
+                name="s2_extend_4k",
+                seq_len=4096,
+                steps=40,
+                grad_accum=2,
+                lr=2.5e-5,
+                kl_weight=1.0,
+                mse_weight=0.25,
+                ce_weight=0.1,
+                grad_window=0,
+                use_teacher_kl=True,
+                niah_mix_prob=0.20,
+                eval_every=20,
+                save_every=20,
             ),
         ]
 
     if preset == "full_128k":
         return [
-            # Stage 0: Fast pure attention-output NMSE warmstart (no lm_head compute)
+            # Stage 0: 1K Joint KL + Attention-NMSE alignment (~1.2M tokens, gentle lr=8e-5)
             StageConfig(
-                name="s0_warmstart_1k",
+                name="s0_align_1k",
                 seq_len=1024,
-                steps=80,
+                steps=300,
                 grad_accum=4,
-                lr=2e-4,
-                kl_weight=0.0,
-                mse_weight=1.0,
-                ce_weight=0.0,
+                lr=8e-5,
+                kl_weight=1.0,
+                mse_weight=1.5,
+                ce_weight=0.1,
                 grad_window=0,
                 use_teacher_kl=True,
-                eval_every=40,
-                save_every=40,
+                eval_every=50,
+                save_every=50,
             ),
             # Stage 1: Bulk 4K alignment (~13.1M tokens) via Chunked LM-Head KL + NMSE
             StageConfig(
@@ -191,9 +192,9 @@ def build_stage_presets(preset: str):
                 seq_len=4096,
                 steps=800,
                 grad_accum=4,
-                lr=1.5e-4,
+                lr=6e-5,
                 kl_weight=1.0,
-                mse_weight=1.0,
+                mse_weight=0.5,
                 ce_weight=0.1,
                 grad_window=0,
                 use_teacher_kl=True,
@@ -207,9 +208,9 @@ def build_stage_presets(preset: str):
                 seq_len=16384,
                 steps=150,
                 grad_accum=2,
-                lr=6e-5,
+                lr=3e-5,
                 kl_weight=1.0,
-                mse_weight=0.5,
+                mse_weight=0.25,
                 ce_weight=0.1,
                 grad_window=4096,
                 use_teacher_kl=True,
@@ -223,9 +224,9 @@ def build_stage_presets(preset: str):
                 seq_len=32768,
                 steps=80,
                 grad_accum=2,
-                lr=3e-5,
+                lr=2e-5,
                 kl_weight=1.0,
-                mse_weight=0.25,
+                mse_weight=0.15,
                 ce_weight=0.1,
                 grad_window=4096,
                 use_teacher_kl=True,
@@ -239,7 +240,7 @@ def build_stage_presets(preset: str):
                 seq_len=131072,
                 steps=30,
                 grad_accum=1,
-                lr=1.5e-5,
+                lr=1e-5,
                 kl_weight=0.0,
                 mse_weight=0.0,
                 ce_weight=1.0,
@@ -259,16 +260,16 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Progressive-context GQA -> MLA distillation")
     parser.add_argument("--preset", choices=["smoke", "fast_poc", "full_128k"], default=env.get("DISTILL_PRESET", "full_128k"))
     parser.add_argument("--model", type=str, default=env.get("MLA_MODEL", "Qwen/Qwen3-8B"))
-    parser.add_argument("--kv-lora-rank", type=int, default=int(env.get("MLA_RANK", "160")))
-    parser.add_argument("--rope-dim", type=int, default=int(env.get("MLA_ROPE", "64")))
-    parser.add_argument("--shared-k-pe", action="store_true", default=(env.get("MLA_SHARED", "1") == "1"))
+    parser.add_argument("--kv-lora-rank", type=int, default=int(env.get("MLA_RANK", "128")))
+    parser.add_argument("--rope-dim", type=int, default=int(env.get("MLA_ROPE", "12")))
+    parser.add_argument("--shared-k-pe", action="store_true", default=(env.get("MLA_SHARED", "0") == "1"))
     parser.add_argument("--per-head-k-pe", action="store_true", default=False)
     parser.add_argument("--kv-heads-out", type=int, default=int(env.get("MLA_KV_HEADS_OUT", "32")))
     parser.add_argument("--rope-select", choices=["freq_weighted", "high_freq", "norm"], default=env.get("MLA_ROPE_SELECT", "freq_weighted"))
     parser.add_argument("--no-balance-kv", action="store_true", default=(env.get("MLA_NO_BALANCE_KV", "0") == "1"))
     parser.add_argument("--v-weight", type=float, default=float(env.get("MLA_V_WEIGHT", "1.5")))
-    parser.add_argument("--q-lora-r", type=int, default=int(env.get("MLA_QLORA_R", "32")))
-    parser.add_argument("--o-lora-r", type=int, default=int(env.get("MLA_OLORA_R", "16")))
+    parser.add_argument("--q-lora-r", type=int, default=int(env.get("MLA_QLORA_R", "0")))
+    parser.add_argument("--o-lora-r", type=int, default=int(env.get("MLA_OLORA_R", "0")))
     parser.add_argument("--logit-chunk", type=int, default=int(env.get("MLA_LOGIT_CHUNK", "128")))
     parser.add_argument("--prefill-chunk", type=int, default=int(env.get("MLA_PREFILL_CHUNK", "8192")))
     parser.add_argument("--dataset", choices=["fineweb_edu", "wikitext", "local_jsonl", "synthetic"], default=env.get("MLA_DATASET", "fineweb_edu"))
@@ -587,35 +588,36 @@ def main():
     t_global = time.perf_counter()
     model.enable_input_require_grads()
 
+    # Single persistent AdamW + monotonic cosine schedule across all stages
+    # (avoids inter-stage Adam momentum reset & LR re-spike observed in early PoC)
+    total_all_steps = sum(s.steps for s in stages)
+    base_lr = stages[0].lr
+    opt = torch.optim.AdamW(trainable, lr=base_lr, weight_decay=0.01)
+    global_warmup = max(2, min(30, total_all_steps // 15))
+
+    def _global_lr_fn(cur_s: int) -> float:
+        if cur_s < global_warmup:
+            return float(cur_s + 1) / float(global_warmup)
+        prog = float(cur_s - global_warmup) / float(max(1, total_all_steps - global_warmup))
+        return 0.05 + 0.95 * 0.5 * (1.0 + math.cos(math.pi * min(1.0, prog)))
+
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, _global_lr_fn)
+    if resume_opt_state is not None:
+        opt.load_state_dict(resume_opt_state)
+        if resume_sched_state is not None:
+            sched.load_state_dict(resume_sched_state)
+        resume_opt_state = None
+        resume_sched_state = None
+
     for stage_idx in range(start_stage, len(stages)):
         stage = stages[stage_idx]
         first_step = start_step_in_stage + 1 if stage_idx == start_stage else 1
         if first_step > stage.steps:
             continue
 
-        opt = torch.optim.AdamW(trainable, lr=stage.lr, weight_decay=0.01)
-        warmup = max(2, stage.steps // 10)
-
-        def _make_lr_fn(total_s: int, warm_s: int):
-            def fn(cur_s: int) -> float:
-                if cur_s < warm_s:
-                    return float(cur_s + 1) / float(warm_s)
-                prog = float(cur_s - warm_s) / float(max(1, total_s - warm_s))
-                return 0.08 + 0.92 * 0.5 * (1.0 + math.cos(math.pi * prog))
-            return fn
-
-        sched = torch.optim.lr_scheduler.LambdaLR(opt, _make_lr_fn(stage.steps, warmup))
-
-        if stage_idx == start_stage and start_step_in_stage > 0 and resume_opt_state is not None:
-            opt.load_state_dict(resume_opt_state)
-            if resume_sched_state is not None:
-                sched.load_state_dict(resume_sched_state)
-            resume_opt_state = None
-            resume_sched_state = None
-
         print(
             f"[stage_start] idx={stage_idx} name={stage.name} seq_len={stage.seq_len} "
-            f"grad_window={stage.grad_window} steps={first_step}..{stage.steps} lr={stage.lr}",
+            f"grad_window={stage.grad_window} steps={first_step}..{stage.steps} cur_lr={sched.get_last_lr()[0]:.2e}",
             flush=True,
         )
 
@@ -762,6 +764,13 @@ def main():
 
             do_eval = (step % stage.eval_every == 0) or (step == stage.steps)
             do_save = (step % stage.save_every == 0) or (step == stage.steps)
+            if (step % 10 == 0 or step == 1) and not do_eval:
+                print(
+                    f"[prog] stage={stage.name} step={step}/{stage.steps} "
+                    f"kl={acc_kl:.4f} nmse={acc_mse:.4f} ce={acc_ce:.4f} "
+                    f"lr={sched.get_last_lr()[0]:.2e} t={time.perf_counter()-t_global:.0f}s",
+                    flush=True,
+                )
             if do_eval or do_save:
                 model.eval()
                 model.gradient_checkpointing_disable()
@@ -828,7 +837,7 @@ def main():
         print("[stage_end] " + json.dumps(stage_summary), flush=True)
         append_jsonl(log_path, stage_summary)
 
-        # Mark stage completed in checkpoint so `--resume` advances to stage_idx + 1
+        # Mark stage completed in checkpoint so `--resume` advances to stage_idx + 1 with persistent Adam state
         save_checkpoint(
             latest_ckpt,
             mla_attns,
@@ -840,6 +849,8 @@ def main():
                 "docs_consumed": packer.docs_consumed,
                 "best_ppl": best_ppl,
             },
+            optimizer=opt,
+            scheduler=sched,
             weights_only_path=best_weights_path,
         )
 
