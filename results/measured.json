@@ -438,7 +438,148 @@
           "On identical 1.76M tokens, r=256 achieved 10.4x better PPL than r=96 (40.63 vs 423.21) at only 12.64 GiB 4K peak train VRAM.",
           "attn_nmse plateaued near 1.06 with fully frozen 4-bit Q/O/MLP, indicating full MMLU & 32K NIAH recovery requires scaling to 20M-50M tokens plus gentle low-alpha QLoRA (alpha/r <= 0.25) on q_proj/o_proj so Q can adapt to the 96 removed RoPE dims."
         ]
+      },
+      {
+        "config": "r256_rope32_shared0_h32_qlora32a4_olora16a4_unbalanced",
+        "log_file": "results/distill_r256_rope32_lowalpha_poc.jsonl",
+        "kv_compression_ratio": 4.0,
+        "kv_128k_gib": 4.5,
+        "trainable_params_m": 155.71,
+        "kv_params_m": 141.56,
+        "lora_params_m": 14.16,
+        "q_lora_r": 32,
+        "q_lora_alpha": 4.0,
+        "q_lora_scale": 0.125,
+        "o_lora_r": 16,
+        "o_lora_alpha": 4.0,
+        "o_lora_scale": 0.25,
+        "base_lr": 1.5e-05,
+        "lora_lr_mult": 2.0,
+        "init_ppl": 85.365,
+        "best_ppl": 34.619,
+        "end_ppl": 35.653,
+        "final_attn_nmse": 1.0209,
+        "total_tokens": 1761280,
+        "elapsed_s": 3431.3,
+        "peak_vram_gib": {"seq_1024": 9.79, "seq_2048": 10.7, "seq_4096": 12.59},
+        "mmlu_200_acc_pct": {"stage1_end": 26.0, "stage2_end": 24.0},
+        "ruler_32k_acc": {"niah": 0.0, "vt": 0.0},
+        "findings": [
+          "Low-alpha QLoRA improved best PPL from 40.625 -> 34.619 and final PPL from 45.053 -> 35.653 (-9.40 PPL improvement) with zero VRAM overhead at 4K (12.59 GiB).",
+          "Tensor inspection uncovered a 96,300x RMS imbalance in Variance-Balanced RRR (L00 kv_a=15.408 vs W_V=0.00016), which forced tiny LR (<=8e-6) and kept effective q_lora/o_lora RMS at 0.000002."
+        ]
+      },
+      {
+        "config": "r256_rope32_shared0_h32_qlora32a8_olora16a4_balanced",
+        "log_file": "results/distill_r256_rope32_balanced_lowalpha_poc.jsonl",
+        "kv_compression_ratio": 4.0,
+        "kv_128k_gib": 4.5,
+        "trainable_params_m": 155.71,
+        "kv_params_m": 141.56,
+        "lora_params_m": 14.16,
+        "q_lora_r": 32,
+        "q_lora_alpha": 8.0,
+        "q_lora_scale": 0.25,
+        "o_lora_r": 16,
+        "o_lora_alpha": 4.0,
+        "o_lora_scale": 0.25,
+        "base_lr": 5e-05,
+        "lora_lr_mult": 3.0,
+        "init_ppl": 85.625,
+        "best_ppl": 23.986,
+        "end_ppl": 24.114,
+        "min_attn_nmse": 0.792,
+        "final_attn_nmse": 0.8354,
+        "min_kl_observed": 0.857,
+        "total_tokens": 1761280,
+        "elapsed_s": 3600.6,
+        "peak_vram_gib": {"seq_1024": 9.79, "seq_2048": 10.7, "seq_4096": 12.59},
+        "mmlu_200_acc_pct": {"stage1_end": 33.0, "stage2_end": 33.0},
+        "ruler_32k_acc": {"niah": 0.0, "vt": 0.0},
+        "findings": [
+          "Factoring 1/scale_v into non-trainable buffer v_out_scale + per-column RMS balancing (kv_a_rms == kv_b_rms) preserved zero-shot equivalence (85.625 PPL) while making q_lora/o_lora 250x more active (q_eff rms 0.00053 vs 0.000002).",
+          "Unlocked monotonic convergence at lr=5e-5, lora_lr_mult=3.0 (PPL 40.12 at step 30 -> 24.48 at step 150 -> 23.986 at step 200), eliminating the docs=260 batch spike (37.68 vs 134.44).",
+          "Broke the frozen-Q/O 1.06 attn_nmse plateau down to 0.7920 and lifted MMLU-200 from 25.5% -> 33.0% (+7.5%) on just 1.76M tokens."
+        ]
       }
+    ]
+  },
+  "w5d_scaled_progressive_128k": {
+    "description": "Scaled 4-stage progressive-context MLA distillation (4K -> 16K -> 32K -> 128K) on single 24GB NVIDIA L4 using Balanced RRR (v_out_scale + per-column RMS) + low-alpha QLoRA warm-started from fast_poc.",
+    "script": "scripts/13_distill_progressive.py",
+    "log_file": "results/distill_r256_rope32_balanced_lowalpha_scaled128k.jsonl",
+    "config": "r256_rope32_shared0_h32_qlora32a8_olora16a4_balanced_warmstart",
+    "kv_compression_ratio": 4.0,
+    "kv_128k_gib": 4.5,
+    "trainable_params_m": 155.71,
+    "base_lr": 2e-05,
+    "lora_lr_mult": 4.0,
+    "skip_docs": 1600,
+    "prefill_chunk": 4096,
+    "teacher_wikitext2_ppl": 14.61,
+    "teacher_mmlu_200_acc_pct": 68.0,
+    "init_ppl": 23.986,
+    "new_tokens": 10485760,
+    "cumulative_tokens": 12247040,
+    "stages": [
+      {
+        "stage": "s0_align_4k",
+        "seq_len": 4096,
+        "steps": 200,
+        "new_tokens": 3276800,
+        "best_ppl": 22.86,
+        "ppl_delta": 8.25,
+        "end_ppl": 23.158,
+        "min_attn_nmse": 0.7845,
+        "mmlu_200_acc_pct": 34.5,
+        "ruler_32k_acc": {"niah": 0.0, "vt": 0.0},
+        "peak_gib": 12.59,
+        "elapsed_s": 5726.5
+      },
+      {
+        "stage": "s1_extend_16k",
+        "seq_len": 16384,
+        "steps": 60,
+        "new_tokens_cumulative": 5242880,
+        "grad_window": 4096,
+        "end_ppl": 23.182,
+        "mmlu_200_acc_pct": 34.5,
+        "ruler_32k_acc": {"niah": 0.0, "vt": 0.0},
+        "peak_gib": 15.6,
+        "elapsed_s": 9562.0
+      },
+      {
+        "stage": "s2_extend_32k",
+        "seq_len": 32768,
+        "steps": 40,
+        "new_tokens_cumulative": 7864320,
+        "grad_window": 4096,
+        "min_kl": 0.8618,
+        "end_ppl": 23.198,
+        "mmlu_200_acc_pct": 34.0,
+        "ruler_32k_acc": {"niah": 0.0, "vt": 0.0},
+        "peak_gib": 19.7,
+        "elapsed_s": 15518.7
+      },
+      {
+        "stage": "s3_extend_128k",
+        "seq_len": 131072,
+        "steps": 20,
+        "new_tokens_cumulative": 10485760,
+        "cumulative_tokens_with_poc": 12247040,
+        "grad_window": 2048,
+        "step10_ppl": 23.082,
+        "step20_ppl": 23.046,
+        "step20_ce": 1.8731,
+        "peak_gib": 21.11,
+        "post_stage_ruler_128k": "OOM during training-state eval (21.19/22.03 GiB due to AdamW states on GPU); fixed in script by saving checkpoint and freeing optimizer before final-stage RULER eval"
+      }
+    ],
+    "colab_ccu_remaining": 149.5,
+    "findings": [
+      "Completed all 320 scaled progressive-context training steps (4K -> 16K -> 32K -> 128K, 10.49M new / 12.25M cumulative tokens) on a single 24GB L4 with peak VRAM 12.59 -> 15.60 -> 19.70 -> 21.11 GiB.",
+      "Best WikiText-2 PPL reached 22.86 (+8.25 vs 14.61 Teacher, down from 85.625 zero-shot) and held steady at 23.046 after 128K extension; MMLU-200 rose from 25.5% -> 34.5%.",
+      "Remaining gap vs Teacher (MMLU 68.0%, RULER 32K/128K 100%) stems from frozen 4-bit MLP weights amplifying layerwise residual drift, 75% dropped RoPE dims (rope_dim=32 vs 128), and 12.25M total token budget vs 50M-200M literature scale — motivating MLP QLoRA + rope_dim=64 + 50M+ token runs next."
     ]
   }
 }

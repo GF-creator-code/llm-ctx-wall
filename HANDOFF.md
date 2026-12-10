@@ -1,6 +1,6 @@
 # 交接文档：llm-ctx-wall
 
-> 更新：2026-12-09 ｜ 项目周期：3 个月（2026-12 起算）｜ 预算：约 220 GPU-小时（Colab L4，73 h/月）
+> 更新：2026-12-10 ｜ 项目周期：3 个月（2026-12 起算）｜ 预算：约 220 GPU-小时（Colab L4，73 h/月）
 
 ## 1. 项目目标
 
@@ -18,11 +18,11 @@
 | W4d RULER 长上下文精度评测（09） | ✅ 完成（4K–64K NIAH + 4-hop VT，8K chunk 无损，FP8 64K VT 掉至 66.7%） |
 | W5 MLA 层 + 矩阵吸收解码 + CPU 等价验证（07） | ✅ 完成（对照 `DeepseekV2Attention` 误差 `0.0 / 1.19e-7`，`Qwen3MLAAttention` 误差 `<5.7e-7`） |
 | W5 Qwen3-8B MLA 扫参 + RoPE 频选消融 + 128K 实测（10/12） | ✅ 完成（全量 36 层 128K：**KV 1.688 GiB、峰值 13.79 GiB、吸收 TPOT 95.5 ms = FP8 的 10.22×**） |
-| W5+ 全量 36 层单主干 KL+NMSE 蒸馏（11/12/13） | 🔄 连续调度 `fast_poc` 已完成 `r=96`（PPL 13067→423）与 `r=256, rope=32, lr=1.5e-5`（零样本 **85.37→40.63**, KL **1.21**, CE **2.40**, 4K 峰值 **12.64 GiB**）对照验证；下一步按 `20M–50M` tokens + 低 alpha `q_lora`（`alpha/r ≤ 0.25`）扩展收口 MMLU 与 32K/128K NIAH |
-| GitHub 仓库（main） | ✅ 已推送（含 W5c `r=256` 连续调度实测与 `lr=1.5e-5` 修复） |
+| W5+ 全量 36 层单主干 KL+NMSE 蒸馏（11/12/13） | ✅ 已完成低 alpha QLoRA + **权重平衡因子分解 (`v_out_scale`)** + **12.25M token 规模化渐进蒸馏 (`4K→16K→32K→128K`)**：PPL 从零样本 **85.63 → 23.99 (`fast_poc`) → 22.86 (`4K`) → 23.05 (`128K`)**；`attn_nmse` 降至 **0.7845**；MMLU-200 从 **25.5% → 34.5%**；单卡 L4 全程跑通 128K 梯度窗口训练（峰值 **21.11 GiB**）。后续收口需增配 MLP QLoRA + `rope_dim=64` + 50M+ tokens |
+| GitHub 仓库（main） | 🔄 本地已更新平衡低 alpha QLoRA 与 `scaled_128k` 实测（待按需推送） |
 | Cloud 账单账号 + $10/月额度 | ⬜ 阻塞（需本人补地址） |
 
-算力消耗：**21.78 / 200 CCU**（约 10.5 L4 小时）。余额 **178.22**（活跃会话 0）。
+算力消耗：**50.50 / 200 CCU**（Colab 余额 **149.50**，活跃会话 0）。
 
 ## 3. 核心发现（按重要性）
 
@@ -76,6 +76,17 @@
   - 冻结并复用同一份 4-bit 主干，通过切换 `self_attn` 在线计算 Teacher Logits 与 36 层 Attention 输出，训练峰值仅 **11.41 GiB**。
   - 须用 **FP32 Master Weights + Linear Warmup + 温和 `lr=8e-5`**（`bf16 + lr=1e-3` 会破坏正交 RRR 初始化）；`full36_r256_rope32_high_freq` 仅 100 步（205K tokens / 7.7 分钟）即单调将 PPL 从 **756.6 → 53.3**（↓14.2×）。
 
+### F7｜96,300× 奇异值尺度失衡定位、低 alpha QLoRA 与 4K→128K 规模化渐进蒸馏（`13_distill_progressive.py`）
+
+- **关键根因定位**：检查 `r256` 检查点权重发现，Variance-Balanced RRR 后第 0 层 `kv_a_proj (c_kv)` RMS 高达 **`15.408`**，而 `kv_b_proj (V-block)` RMS 仅 **`0.00016`**（相差 **96,300×**），导致 AdamW 略大一点的 `lr` 就会冲击 `W_V`，而低 alpha LoRA 的等效权重被压死在 `0.000002` RMS。
+- **零损失数学修复（[`qwen3_mla.py`](mla/qwen3_mla.py)）**：将 `1/scale_v` 抽离为不可训练缓冲 `v_out_scale`，并对潜空间每列施加精确平衡 `(W_A[j]/s_j, W_B[:,j]*s_j)` 使 `kv_a_rms == kv_b_rms`。零样本 `init_ppl` 保持严格等价（**85.625**），同时使 `q_lora`/`o_lora` 活跃度提升 **250×**（`q_eff` RMS `0.00053`），一举解锁 `lr=5e-5, lora_lr_mult=3.0` 的单调稳定收敛。
+- **四组对照实测（`Qwen3-8B nf4`, `r=256, rope=32, shared=0, kv_heads_out=32`, Teacher PPL `14.61` / MMLU-200 `68.0%`）**：
+  - `fast_poc`（1.76M tokens，无 LoRA）：PPL `85.37 → 40.63`（终值 `45.05`），`attn_nmse` `1.06`，MMLU `25.5%`。
+  - `fast_poc`（1.76M tokens，未平衡低 alpha QLoRA）：PPL `85.37 → 34.62`（终值 `35.65`），`attn_nmse` `1.02`，MMLU `24.0%–26.0%`。
+  - `fast_poc`（1.76M tokens，**平衡分解 + 低 alpha QLoRA**, `lr=5e-5, lora_lr_mult=3.0`）：PPL **`85.63 → 23.99`**（终值 `24.11`），`attn_nmse` 降至 **`0.7920`**，MMLU 抬升至 **`33.0%` (+7.5%)**。
+  - `scaled_128k`（热启动接续 `+10.49M`、**累计 `12.25M` tokens**，单卡 24GB L4 `4K → 16K → 32K → 128K`）：`4K` 最优 PPL **`22.86`**（ΔTeacher `+8.25`，最低 `attn_nmse = 0.7845`，MMLU **`34.5%`**, 峰值 `12.59 GiB`）→ `16K` `23.18`（`15.60 GiB`）→ `32K` `23.20`（`19.70 GiB`）→ **`128K` 20 步全完成，`ppl=23.046`（`ce=1.8731`），训练峰值 `21.11 GiB`**（注：第 4 阶段结束后因优化器仍驻留显存，在 128K RULER 评测时曾 OOM，已修改 `13_distill_progressive.py` 在末阶段评测前释放优化器状态）。
+- **剩余差距归因**：冻结 4-bit MLP 逐层放大残差偏移 + `rope_dim=32` 裁剪了 75% RoPE 维度 + 总 token 量仅 12.25M，使 MMLU (`34.5%` vs `68.0%`) 与 32K RULER (`0/3`) 尚待进一步恢复。
+
 ## 4. 杠杆链（全部实测）
 
 | 杠杆 | 上下文墙 | 关键数字 |
@@ -99,7 +110,7 @@
 | **gemini-api CLI 0.6.0** | `C:\Users\25345\.local\bin\gemini-api.exe`；Key 在 OS keychain（`whoami` 显示 `AQ******5g`），明文备份 `draft workspace/out/apikey.txt` |
 | **Gemini CLI 0.72.1** | `C:\Users\25345\AppData\Roaming\npm\gemini`；配置 `~/.gemini/settings.json`（gemini-api-key）+ `~/.gemini/.env`（Key）；另设用户环境变量 `GEMINI_API_KEY` |
 | **Gemini 桌面客户端 1.24.1** | `C:\Users\25345\AppData\Local\Google\Gemini\Gemini.exe`（开始菜单「Gemini」） |
-| **Colab CLI 0.8.1** | `C:\Users\25345\.local\bin\colab.exe`，已授权，余额 194.41 CCU |
+| **Colab CLI 0.8.1** | `C:\Users\25345\.local\bin\colab.exe`，已授权，余额 149.50 CCU |
 | **gh CLI 2.106.1** | `C:\Program Files\GitHub CLI\gh.exe`，已授权 `GF-creator-code`（keyring） |
 | 实测脚本副本 | 本仓库 `scripts/01…06` |
 | API Key 明文 | `draft workspace/out/apikey.txt`（若不想留明文可删，keychain 已有） |
@@ -147,7 +158,7 @@ colab usage                          # 余额与费率
 |---|---|---|
 | 1–2 | 写 MLA 层（RoPE 解耦 + 矩阵吸收解码），CPU 对照 `DeepseekV2Attention` 与 `Qwen3ForCausalLM` 验证正确性（误差 `<1e-4`）| ✅ 完成（`0.0 / 1.19e-7 / <5.7e-7`） |
 | 3–4 | Qwen3-8B 部分（1/3）与全量 36 层转换，扫 `latent_dim` + RoPE 频选消融 + 128K 系统实测 | ✅ 完成（128K KV 1.688 GiB、峰值 13.79 GiB、TPOT 95.5 ms） |
-| 5–8 | 全量转换 + 规模化渐进蒸馏（`freq_weighted` + K/V 方差平衡 SVD + 4K→128K 渐进上下文，10M–50M tokens，checkpoint/resume）| 🔄 PoC 已跑通（100 步 PPL 756.6→53.3），待规模化训练收口至 MMLU 掉分 <1 |
+| 5–8 | 全量转换 + 规模化渐进蒸馏（`freq_weighted` + `v_out_scale` 平衡分解 + 低 alpha QLoRA + `4K→128K` 渐进上下文，12.25M tokens）| ✅ 框架与首轮规模化实测完成（单卡 L4 跑通 128K 训练；PPL `85.6→22.86→23.05`，MMLU `25.5%→34.5%`；待补 MLP QLoRA + `rope=64` + 50M+ tokens 进一步逼近 Teacher） |
 | 9–10 | 消融：转换层数 × latent_dim × 蒸馏数据量 | ⬜ 待进行 |
 | 11 | 泛化验证：第二个模型（Qwen3-4B）| ⬜ 待进行 |
 | 12 | 技术报告 + `mlafy` 工具开源 + 博客 | ⬜ 待进行 |

@@ -33,7 +33,7 @@ class LoRALinear(nn.Module):
         self,
         base: nn.Module,
         rank: int,
-        alpha: float = 32.0,
+        alpha: float = 4.0,
         dtype: torch.dtype = torch.float32,
     ) -> None:
         super().__init__()
@@ -115,6 +115,7 @@ class Qwen3MLAAttention(nn.Module):
 
         self.register_buffer("rope_idx", rope_idx, persistent=True)
         self.register_buffer("nope_idx", nope_idx, persistent=True)
+        self.register_buffer("v_out_scale", torch.tensor(1.0, dtype=torch.float32), persistent=True)
 
         self.q_proj: nn.Module = nn.Linear(
             self.hidden_size, self.num_heads * self.head_dim, bias=getattr(config, "attention_bias", False)
@@ -137,7 +138,9 @@ class Qwen3MLAAttention(nn.Module):
         w = self.kv_b_proj.weight.to(dtype).view(
             self.kv_heads_out, self.qk_nope_head_dim + self.head_dim, self.kv_lora_rank
         )
-        return w[:, : self.qk_nope_head_dim, :], w[:, self.qk_nope_head_dim :, :]
+        w_uk = w[:, : self.qk_nope_head_dim, :]
+        w_uv = w[:, self.qk_nope_head_dim :, :] * self.v_out_scale.to(dtype)
+        return w_uk, w_uv
 
     def _expand_kv(
         self, c_kv: torch.Tensor, k_pe_cached: torch.Tensor
@@ -148,6 +151,7 @@ class Qwen3MLAAttention(nn.Module):
             batch_size, total_len, self.kv_heads_out, self.qk_nope_head_dim + self.head_dim
         ).transpose(1, 2)
         k_nope, value_states = torch.split(kv_exp, [self.qk_nope_head_dim, self.head_dim], dim=-1)
+        value_states = value_states * self.v_out_scale.to(value_states.dtype)
 
         if self.shared_k_pe:
             k_pe = k_pe_cached.expand(-1, self.kv_heads_out, -1, -1)
@@ -336,6 +340,8 @@ class Qwen3MLAAttention(nn.Module):
         kv_heads_out: Optional[int] = None,
         q_lora_r: int = 0,
         o_lora_r: int = 0,
+        q_lora_alpha: float = 4.0,
+        o_lora_alpha: float = 4.0,
     ) -> tuple["Qwen3MLAAttention", dict]:
         """Convert a `Qwen3Attention` module to `Qwen3MLAAttention` via Variance-Balanced RRR.
 
@@ -389,8 +395,16 @@ class Qwen3MLAAttention(nn.Module):
 
         # Reuse frozen base q_proj, q_norm, o_proj (optionally wrap with LoRA)
         mla.q_norm = orig_attn.q_norm
-        mla.q_proj = LoRALinear(orig_attn.q_proj, rank=q_lora_r, dtype=dtype) if q_lora_r > 0 else orig_attn.q_proj
-        mla.o_proj = LoRALinear(orig_attn.o_proj, rank=o_lora_r, dtype=dtype) if o_lora_r > 0 else orig_attn.o_proj
+        mla.q_proj = (
+            LoRALinear(orig_attn.q_proj, rank=q_lora_r, alpha=q_lora_alpha, dtype=dtype)
+            if q_lora_r > 0
+            else orig_attn.q_proj
+        )
+        mla.o_proj = (
+            LoRALinear(orig_attn.o_proj, rank=o_lora_r, alpha=o_lora_alpha, dtype=dtype)
+            if o_lora_r > 0
+            else orig_attn.o_proj
+        )
 
         rope_idx = mla.rope_idx
         nope_idx = mla.nope_idx
@@ -430,19 +444,30 @@ class Qwen3MLAAttention(nn.Module):
         r = min(kv_lora_rank, vh.shape[0])
         v_r = vh[:r, :]  # [r, M_kv]
 
-        w_a_kv = (w_kv_ols @ v_r.T).T  # [r, D]
+        w_a_kv_raw = (w_kv_ols @ v_r.T).T  # [r, D]
         w_b_bal = v_r.T.view(h_kv, mla.qk_nope_head_dim + head_dim, r)  # [h_kv, nope+head_dim, r]
 
-        # Unscale W_b back into original K_nope and V scales
+        # Unscaled weights in original K_nope/V coordinates for reconstruction diagnostics
         w_b_unscaled = w_b_bal.clone()
         w_b_unscaled[:, : mla.qk_nope_head_dim, :] /= scale_k
         w_b_unscaled[:, mla.qk_nope_head_dim :, :] /= scale_v
 
+        # Factor 1/scale_v out into non-trainable v_out_scale + per-column RMS balancing
+        mla.v_out_scale.fill_(1.0 / scale_v)
+        w_b_store = w_b_bal.clone()
+        w_b_store[:, : mla.qk_nope_head_dim, :] /= scale_k
+
         if target_kv_heads != h_kv:
             rep = target_kv_heads // h_kv
-            w_b_full = w_b_unscaled.repeat_interleave(rep, dim=0).reshape(-1, r)
+            w_b_full = w_b_store.repeat_interleave(rep, dim=0).reshape(-1, r)
         else:
-            w_b_full = w_b_unscaled.reshape(-1, r)
+            w_b_full = w_b_store.reshape(-1, r)
+
+        a_rms = w_a_kv_raw.pow(2).mean(dim=1).sqrt().clamp(min=1e-6)
+        b_rms = w_b_full.pow(2).mean(dim=0).sqrt().clamp(min=1e-6)
+        col_scale = torch.sqrt(a_rms / b_rms).clamp(min=1e-4, max=1e4)
+        w_a_kv = w_a_kv_raw / col_scale.unsqueeze(1)
+        w_b_full = w_b_full * col_scale.unsqueeze(0)
 
         w_a_pe = w_pe_ols.T  # [M_pe, D]
 
@@ -454,7 +479,7 @@ class Qwen3MLAAttention(nn.Module):
 
         # Reconstruction diagnostics in original unscaled coordinates
         y_kv_orig = torch.cat((k_nope, v_all), dim=-1).reshape(n_tok, -1)
-        y_kv_hat = (x_f @ w_a_kv.T) @ w_b_unscaled.reshape(-1, r).T
+        y_kv_hat = (x_f @ w_a_kv_raw.T) @ w_b_unscaled.reshape(-1, r).T
         y_kv_hat_3d = y_kv_hat.view(n_tok, h_kv, mla.qk_nope_head_dim + head_dim)
         rel_err_k = (y_kv_hat_3d[:, :, : mla.qk_nope_head_dim] - k_nope).norm() / k_nope.norm().clamp(min=1e-8)
         rel_err_v = (y_kv_hat_3d[:, :, mla.qk_nope_head_dim :] - v_all).norm() / v_all.norm().clamp(min=1e-8)
@@ -479,5 +504,12 @@ class Qwen3MLAAttention(nn.Module):
             "k_nope_rel_err": round(rel_err_k.item(), 4),
             "v_rel_err": round(rel_err_v.item(), 4),
             "k_pe_rel_err": round(rel_err_pe.item(), 4),
+            "q_lora_r": q_lora_r,
+            "q_lora_scale": round(q_lora_alpha / q_lora_r, 4) if q_lora_r > 0 else 0.0,
+            "o_lora_r": o_lora_r,
+            "o_lora_scale": round(o_lora_alpha / o_lora_r, 4) if o_lora_r > 0 else 0.0,
+            "v_out_scale": round(1.0 / scale_v, 6),
+            "kv_a_rms": round(w_a_kv.pow(2).mean().sqrt().item(), 5),
+            "kv_b_rms": round(w_b_full.pow(2).mean().sqrt().item(), 5),
         }
         return mla, stats

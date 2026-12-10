@@ -316,6 +316,7 @@ def extract_mla_state(mla_attns: list) -> dict:
             "kv_b_proj": m.kv_b_proj.weight.detach().cpu(),
             "rope_idx": m.rope_idx.detach().cpu(),
             "nope_idx": m.nope_idx.detach().cpu(),
+            "v_out_scale": m.v_out_scale.detach().cpu(),
         }
         if hasattr(m.q_proj, "lora_a"):
             entry["q_lora_a"] = m.q_proj.lora_a.detach().cpu()
@@ -336,6 +337,10 @@ def load_mla_state(mla_attns: list, layers: dict) -> None:
             m.kv_b_proj.weight.copy_(sd["kv_b_proj"].to(m.kv_b_proj.weight.device, m.kv_b_proj.weight.dtype))
             m.rope_idx.copy_(sd["rope_idx"].to(m.rope_idx.device))
             m.nope_idx.copy_(sd["nope_idx"].to(m.nope_idx.device))
+            if "v_out_scale" in sd:
+                m.v_out_scale.copy_(sd["v_out_scale"].to(m.v_out_scale.device, m.v_out_scale.dtype))
+            else:
+                m.v_out_scale.fill_(1.0)
             if "q_lora_a" in sd and hasattr(m.q_proj, "lora_a"):
                 m.q_proj.lora_a.copy_(sd["q_lora_a"].to(m.q_proj.lora_a.device, m.q_proj.lora_a.dtype))
                 m.q_proj.lora_b.copy_(sd["q_lora_b"].to(m.q_proj.lora_b.device, m.q_proj.lora_b.dtype))
@@ -368,7 +373,10 @@ def save_checkpoint(
     if weights_only_path is not None:
         os.makedirs(os.path.dirname(weights_only_path) or ".", exist_ok=True)
         bf16_layers = {
-            k: {wk: (wv.to(torch.bfloat16) if wv.is_floating_point() else wv) for wk, wv in v.items()}
+            k: {
+                wk: (wv.to(torch.bfloat16) if (wv.is_floating_point() and wk != "v_out_scale") else wv)
+                for wk, wv in v.items()
+            }
             for k, v in layers.items()
         }
         tmp_w = weights_only_path + ".tmp"

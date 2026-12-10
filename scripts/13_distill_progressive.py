@@ -169,15 +169,83 @@ def build_stage_presets(preset: str):
             ),
         ]
 
+    if preset == "scaled_128k":
+        return [
+            # Stage 0: Bulk 4K alignment (~3.28M tokens) across golden lr=8.0e-6 -> 2.7e-6 band
+            StageConfig(
+                name="s0_align_4k",
+                seq_len=4096,
+                steps=200,
+                grad_accum=4,
+                lr=8.0e-6,
+                kl_weight=1.0,
+                mse_weight=0.4,
+                ce_weight=0.1,
+                grad_window=0,
+                use_teacher_kl=True,
+                niah_mix_prob=0.0,
+                eval_every=25,
+                save_every=25,
+            ),
+            # Stage 1: 16K prefix-cached KL extension (~1.97M tokens; 12K prefix + 4K grad window)
+            StageConfig(
+                name="s1_extend_16k",
+                seq_len=16384,
+                steps=60,
+                grad_accum=2,
+                lr=5.0e-6,
+                kl_weight=1.0,
+                mse_weight=0.2,
+                ce_weight=0.1,
+                grad_window=4096,
+                use_teacher_kl=True,
+                niah_mix_prob=0.15,
+                eval_every=30,
+                save_every=20,
+            ),
+            # Stage 2: 32K prefix-cached KL extension (~2.62M tokens; 28K prefix + 4K grad window)
+            StageConfig(
+                name="s2_extend_32k",
+                seq_len=32768,
+                steps=40,
+                grad_accum=2,
+                lr=3.0e-6,
+                kl_weight=1.0,
+                mse_weight=0.1,
+                ce_weight=0.1,
+                grad_window=4096,
+                use_teacher_kl=True,
+                niah_mix_prob=0.25,
+                eval_every=20,
+                save_every=20,
+            ),
+            # Stage 3: 128K long-context continuation + NIAH/VT retrieval (~2.62M tokens; 126K MLA cache + 2K grad)
+            StageConfig(
+                name="s3_extend_128k",
+                seq_len=131072,
+                steps=20,
+                grad_accum=1,
+                lr=2.0e-6,
+                kl_weight=0.0,
+                mse_weight=0.0,
+                ce_weight=1.0,
+                grad_window=2048,
+                use_teacher_kl=False,
+                niah_mix_prob=0.50,
+                eval_every=10,
+                save_every=10,
+            ),
+        ]
+
     if preset == "full_128k":
         return [
-            # Stage 0: 1K Joint KL + Attention-NMSE alignment (~1.2M tokens, gentle lr=8e-5)
+            # Stage 0: 1K Joint KL + Attention-NMSE alignment (~1.2M tokens, gentle lr=1.5e-5)
             StageConfig(
                 name="s0_align_1k",
                 seq_len=1024,
                 steps=300,
                 grad_accum=4,
-                lr=8e-5,
+                lr=1.5e-5,
                 kl_weight=1.0,
                 mse_weight=1.5,
                 ce_weight=0.1,
@@ -192,7 +260,7 @@ def build_stage_presets(preset: str):
                 seq_len=4096,
                 steps=800,
                 grad_accum=4,
-                lr=6e-5,
+                lr=1.2e-5,
                 kl_weight=1.0,
                 mse_weight=0.5,
                 ce_weight=0.1,
@@ -208,7 +276,7 @@ def build_stage_presets(preset: str):
                 seq_len=16384,
                 steps=150,
                 grad_accum=2,
-                lr=3e-5,
+                lr=8.0e-6,
                 kl_weight=1.0,
                 mse_weight=0.25,
                 ce_weight=0.1,
@@ -224,7 +292,7 @@ def build_stage_presets(preset: str):
                 seq_len=32768,
                 steps=80,
                 grad_accum=2,
-                lr=2e-5,
+                lr=5.0e-6,
                 kl_weight=1.0,
                 mse_weight=0.15,
                 ce_weight=0.1,
@@ -240,7 +308,7 @@ def build_stage_presets(preset: str):
                 seq_len=131072,
                 steps=30,
                 grad_accum=1,
-                lr=1e-5,
+                lr=3.0e-6,
                 kl_weight=0.0,
                 mse_weight=0.0,
                 ce_weight=1.0,
@@ -258,10 +326,10 @@ def build_stage_presets(preset: str):
 def parse_args():
     env = os.environ
     parser = argparse.ArgumentParser(description="Progressive-context GQA -> MLA distillation")
-    parser.add_argument("--preset", choices=["smoke", "fast_poc", "full_128k"], default=env.get("DISTILL_PRESET", "full_128k"))
+    parser.add_argument("--preset", choices=["smoke", "fast_poc", "scaled_128k", "full_128k"], default=env.get("DISTILL_PRESET", "scaled_128k"))
     parser.add_argument("--model", type=str, default=env.get("MLA_MODEL", "Qwen/Qwen3-8B"))
-    parser.add_argument("--kv-lora-rank", type=int, default=int(env.get("MLA_RANK", "128")))
-    parser.add_argument("--rope-dim", type=int, default=int(env.get("MLA_ROPE", "12")))
+    parser.add_argument("--kv-lora-rank", type=int, default=int(env.get("MLA_RANK", "256")))
+    parser.add_argument("--rope-dim", type=int, default=int(env.get("MLA_ROPE", "32")))
     parser.add_argument("--shared-k-pe", action="store_true", default=(env.get("MLA_SHARED", "0") == "1"))
     parser.add_argument("--per-head-k-pe", action="store_true", default=False)
     parser.add_argument("--kv-heads-out", type=int, default=int(env.get("MLA_KV_HEADS_OUT", "32")))
@@ -270,11 +338,16 @@ def parse_args():
     parser.add_argument("--v-weight", type=float, default=float(env.get("MLA_V_WEIGHT", "1.5")))
     parser.add_argument("--q-lora-r", type=int, default=int(env.get("MLA_QLORA_R", "0")))
     parser.add_argument("--o-lora-r", type=int, default=int(env.get("MLA_OLORA_R", "0")))
+    parser.add_argument("--q-lora-alpha", type=float, default=float(env.get("MLA_QLORA_ALPHA", "4.0")))
+    parser.add_argument("--o-lora-alpha", type=float, default=float(env.get("MLA_OLORA_ALPHA", "4.0")))
+    parser.add_argument("--lora-lr-mult", type=float, default=float(env.get("MLA_LORA_LR_MULT", "2.0")))
     parser.add_argument("--logit-chunk", type=int, default=int(env.get("MLA_LOGIT_CHUNK", "128")))
-    parser.add_argument("--prefill-chunk", type=int, default=int(env.get("MLA_PREFILL_CHUNK", "8192")))
+    parser.add_argument("--prefill-chunk", type=int, default=int(env.get("MLA_PREFILL_CHUNK", "4096")))
     parser.add_argument("--dataset", choices=["fineweb_edu", "wikitext", "local_jsonl", "synthetic"], default=env.get("MLA_DATASET", "fineweb_edu"))
     parser.add_argument("--local-jsonl", type=str, default=env.get("MLA_LOCAL_JSONL", None))
     parser.add_argument("--ckpt-dir", type=str, default=env.get("MLA_CKPT_DIR", "/content/mla_progressive_ckpts"))
+    parser.add_argument("--init-from", type=str, default=env.get("MLA_INIT_FROM", ""))
+    parser.add_argument("--skip-docs", type=int, default=int(env.get("MLA_SKIP_DOCS", "0")))
     parser.add_argument("--resume", action="store_true", default=(env.get("MLA_RESUME", "0") == "1"))
     parser.add_argument("--max-steps-override", type=int, default=int(env.get("MLA_MAX_STEPS", "0")))
     parser.add_argument("--base-lr", type=float, default=float(env.get("MLA_LR", "0")))
@@ -410,6 +483,7 @@ def main():
         eval_ruler_suite,
         eval_wikitext_ppl,
         load_checkpoint,
+        load_mla_state,
         save_checkpoint,
         stage_configs_to_dicts,
     )
@@ -455,7 +529,8 @@ def main():
     # Convert all layers to Qwen3MLAAttention with Variance-Balanced RRR (FP32 master weights)
     layer_inputs = collect_calib_inputs(model, calib_chunks, device=device)
     mla_attns = []
-    trainable = []
+    kv_params = []
+    lora_params = []
     conv_stats = []
     for i, orig in enumerate(orig_attns):
         x_dtype = torch.bfloat16 if device == "cuda" else torch.float32
@@ -475,21 +550,24 @@ def main():
             kv_heads_out=args.kv_heads_out,
             q_lora_r=args.q_lora_r,
             o_lora_r=args.o_lora_r,
+            q_lora_alpha=args.q_lora_alpha,
+            o_lora_alpha=args.o_lora_alpha,
         )
         mla.kv_a_proj.weight.requires_grad_(True)
         mla.kv_b_proj.weight.requires_grad_(True)
-        trainable.extend([mla.kv_a_proj.weight, mla.kv_b_proj.weight])
+        kv_params.extend([mla.kv_a_proj.weight, mla.kv_b_proj.weight])
         if hasattr(mla.q_proj, "lora_a"):
             mla.q_proj.lora_a.requires_grad_(True)
             mla.q_proj.lora_b.requires_grad_(True)
-            trainable.extend([mla.q_proj.lora_a, mla.q_proj.lora_b])
+            lora_params.extend([mla.q_proj.lora_a, mla.q_proj.lora_b])
         if hasattr(mla.o_proj, "lora_a"):
             mla.o_proj.lora_a.requires_grad_(True)
             mla.o_proj.lora_b.requires_grad_(True)
-            trainable.extend([mla.o_proj.lora_a, mla.o_proj.lora_b])
+            lora_params.extend([mla.o_proj.lora_a, mla.o_proj.lora_b])
         mla_attns.append(mla)
         conv_stats.append(st)
         del x_c
+    trainable = kv_params + lora_params
     del layer_inputs
     if device == "cuda":
         gc.collect()
@@ -500,6 +578,16 @@ def main():
         for idx, m in enumerate(src):
             model.model.layers[idx].self_attn = m
 
+    # Warm-start from prior checkpoint weights if `--init-from` is supplied and not resuming
+    will_resume = bool(args.resume and os.path.exists(latest_ckpt))
+    init_from_used = None
+    if args.init_from and os.path.exists(args.init_from) and not will_resume:
+        init_ckpt = torch.load(args.init_from, map_location="cpu", weights_only=False)
+        load_mla_state(mla_attns, init_ckpt["layers"])
+        init_from_used = args.init_from
+        print(f"[init_from] loaded weights from {args.init_from}", flush=True)
+        del init_ckpt
+
     # Compute exact KV footprint of this MLA geometry
     cfg = model.config
     head_dim = getattr(cfg, "head_dim", cfg.hidden_size // cfg.num_attention_heads)
@@ -508,6 +596,8 @@ def main():
     mla_elems = args.kv_lora_rank + pe_cache_elems
     kv_128k_gib = round(n_layers * mla_elems * 2 * 131072 / 2**30, 3)
     n_trainable_m = round(sum(p.numel() for p in trainable) / 1e6, 2)
+    n_kv_m = round(sum(p.numel() for p in kv_params) / 1e6, 2)
+    n_lora_m = round(sum(p.numel() for p in lora_params) / 1e6, 2)
 
     set_mode(True)
     ppl_init = eval_wikitext_ppl(model, eval_chunks, device=device)
@@ -519,6 +609,16 @@ def main():
         "kv_compression_ratio": round(gqa_elems / mla_elems, 2),
         "kv_128k_gib": kv_128k_gib,
         "trainable_params_m": n_trainable_m,
+        "kv_params_m": n_kv_m,
+        "lora_params_m": n_lora_m,
+        "q_lora_r": args.q_lora_r,
+        "q_lora_alpha": args.q_lora_alpha,
+        "q_lora_scale": round(args.q_lora_alpha / args.q_lora_r, 4) if args.q_lora_r > 0 else 0.0,
+        "o_lora_r": args.o_lora_r,
+        "o_lora_alpha": args.o_lora_alpha,
+        "o_lora_scale": round(args.o_lora_alpha / args.o_lora_r, 4) if args.o_lora_r > 0 else 0.0,
+        "lora_lr_mult": args.lora_lr_mult,
+        "init_from": init_from_used,
         "teacher_ppl": teacher_ppl,
         "teacher_mmlu": teacher_mmlu,
         "init_ppl": ppl_init,
@@ -536,7 +636,7 @@ def main():
     global_step = 0
     tokens_seen = 0
     best_ppl = ppl_init
-    skip_docs = 0
+    skip_docs = args.skip_docs
     resume_opt_state = None
     resume_sched_state = None
 
@@ -593,7 +693,10 @@ def main():
     # (avoids inter-stage Adam momentum reset & LR re-spike observed in early PoC)
     total_all_steps = sum(s.steps for s in stages)
     base_lr = args.base_lr if args.base_lr > 0 else stages[0].lr
-    opt = torch.optim.AdamW(trainable, lr=base_lr, weight_decay=0.01)
+    param_groups = [{"params": kv_params, "lr": base_lr}]
+    if lora_params:
+        param_groups.append({"params": lora_params, "lr": base_lr * args.lora_lr_mult})
+    opt = torch.optim.AdamW(param_groups, weight_decay=0.01)
     global_warmup = max(2, min(30, total_all_steps // 15))
 
     def _global_lr_fn(cur_s: int) -> float:
@@ -604,9 +707,19 @@ def main():
 
     sched = torch.optim.lr_scheduler.LambdaLR(opt, _global_lr_fn)
     if resume_opt_state is not None:
-        opt.load_state_dict(resume_opt_state)
-        if resume_sched_state is not None:
-            sched.load_state_dict(resume_sched_state)
+        if len(resume_opt_state.get("param_groups", [])) == len(opt.param_groups):
+            opt.load_state_dict(resume_opt_state)
+            if resume_sched_state is not None:
+                sched.load_state_dict(resume_sched_state)
+        else:
+            print(
+                f"[resume] optimizer param_groups mismatch "
+                f"({len(resume_opt_state.get('param_groups', []))} vs {len(opt.param_groups)}); "
+                f"re-initializing AdamW and fast-forwarding scheduler to step {global_step}",
+                flush=True,
+            )
+            if resume_sched_state is not None:
+                sched.load_state_dict(resume_sched_state)
         resume_opt_state = None
         resume_sched_state = None
 
@@ -765,11 +878,15 @@ def main():
 
             do_eval = (step % stage.eval_every == 0) or (step == stage.steps)
             do_save = (step % stage.save_every == 0) or (step == stage.steps)
+            lrs_now = sched.get_last_lr()
+            lr_kv_now = lrs_now[0]
+            lr_lora_now = lrs_now[1] if len(lrs_now) > 1 else None
             if (step % 10 == 0 or step == 1) and not do_eval:
+                lora_msg = f" lr_lora={lr_lora_now:.2e}" if lr_lora_now is not None else ""
                 print(
                     f"[prog] stage={stage.name} step={step}/{stage.steps} "
                     f"kl={acc_kl:.4f} nmse={acc_mse:.4f} ce={acc_ce:.4f} "
-                    f"lr={sched.get_last_lr()[0]:.2e} t={time.perf_counter()-t_global:.0f}s",
+                    f"lr={lr_kv_now:.2e}{lora_msg} t={time.perf_counter()-t_global:.0f}s",
                     flush=True,
                 )
             if do_eval or do_save:
@@ -792,7 +909,8 @@ def main():
                     "ppl": ppl_now,
                     "ppl_delta": round(ppl_now - teacher_ppl, 3) if ppl_now is not None else None,
                     "best_ppl": min(best_ppl, ppl_now) if ppl_now is not None else best_ppl,
-                    "lr": round(sched.get_last_lr()[0], 7),
+                    "lr": round(lr_kv_now, 7),
+                    "lr_lora": round(lr_lora_now, 7) if lr_lora_now is not None else None,
                     "peak_gib": peak_gib,
                     "elapsed_s": round(time.perf_counter() - t_global, 1),
                 }
@@ -812,33 +930,7 @@ def main():
                         weights_only_path=(best_weights_path if improved else None),
                     )
 
-        # End-of-stage gating report (MMLU + RULER on real runs)
-        model.eval()
-        model.gradient_checkpointing_disable()
-        set_mode(True)
-        stage_summary = {
-            "event": "stage_end",
-            "stage_idx": stage_idx,
-            "stage_name": stage.name,
-            "tokens_seen": tokens_seen,
-            "ppl": eval_wikitext_ppl(model, eval_chunks, device=device),
-            "best_ppl": best_ppl,
-        }
-        if not args.skip_mmlu and stage_idx >= 1:
-            stage_summary["mmlu"] = eval_mmlu_subset(model, tok, max_questions=args.mmlu_n, device=device)
-            if teacher_mmlu is not None:
-                stage_summary["mmlu_delta"] = round(
-                    stage_summary["mmlu"]["acc_pct"] - teacher_mmlu["acc_pct"], 2
-                )
-        if not args.skip_ruler and stage_idx >= 1:
-            eval_ctxs = (32768,) if stage.seq_len < 65536 else (32768, 65536, 131072)
-            stage_summary["ruler"] = eval_ruler_suite(
-                model, tok, contexts=eval_ctxs, depths=(0.1, 0.5, 0.9), tasks=("niah", "vt"), device=device
-            )
-        print("[stage_end] " + json.dumps(stage_summary), flush=True)
-        append_jsonl(log_path, stage_summary)
-
-        # Mark stage completed in checkpoint so `--resume` advances to stage_idx + 1 with persistent Adam state
+        # Save stage-completion checkpoint BEFORE long-context RULER gating (and free optimizer on final >=64K stage)
         save_checkpoint(
             latest_ckpt,
             mla_attns,
@@ -852,8 +944,50 @@ def main():
             },
             optimizer=opt,
             scheduler=sched,
-            weights_only_path=best_weights_path,
+            weights_only_path=(best_weights_path if not os.path.exists(best_weights_path) else None),
         )
+
+        # End-of-stage gating report (MMLU + RULER on real runs)
+        model.eval()
+        model.gradient_checkpointing_disable()
+        set_mode(True)
+        is_final_long_stage = (stage_idx == len(stages) - 1) and (stage.seq_len >= 65536)
+        if is_final_long_stage:
+            for p in trainable:
+                p.grad = None
+            del opt, sched
+            gc.collect()
+            if device == "cuda":
+                torch.cuda.empty_cache()
+
+        stage_summary = {
+            "event": "stage_end",
+            "stage_idx": stage_idx,
+            "stage_name": stage.name,
+            "tokens_seen": tokens_seen,
+            "ppl": eval_wikitext_ppl(model, eval_chunks, device=device),
+            "best_ppl": best_ppl,
+        }
+        do_gate = (stage_idx >= 1) or (stage.seq_len >= 4096)
+        if not args.skip_mmlu and do_gate:
+            stage_summary["mmlu"] = eval_mmlu_subset(model, tok, max_questions=args.mmlu_n, device=device)
+            if teacher_mmlu is not None:
+                stage_summary["mmlu_delta"] = round(
+                    stage_summary["mmlu"]["acc_pct"] - teacher_mmlu["acc_pct"], 2
+                )
+        if not args.skip_ruler and do_gate:
+            eval_ctxs = (32768,) if stage.seq_len < 65536 else (32768, 65536, 131072)
+            stage_summary["ruler"] = eval_ruler_suite(
+                model,
+                tok,
+                contexts=eval_ctxs,
+                depths=(0.1, 0.5, 0.9),
+                tasks=("niah", "vt"),
+                chunk_size=args.prefill_chunk,
+                device=device,
+            )
+        print("[stage_end] " + json.dumps(stage_summary), flush=True)
+        append_jsonl(log_path, stage_summary)
 
     for h in hook_handles:
         h.remove()

@@ -30,7 +30,19 @@ logits 是 KV 的 **2.2 倍**。这个发现直接改变了优化的优先级。
 | 3 | **真实 FP8 KV** | `QuantizedCache(backend="fp8")` + 独立进程 + 8K/4K 块 | **128K ✅** | 峰值 **20.78 / 19.12 GiB**，但 128K TPOT 飙至 **975.7 ms**，64K VT 掉至 66.7% |
 | 4 | **全量 36 层 MLA + 矩阵吸收解码** | `Qwen3MLAAttention`（`r=128, rope=64`, bf16 KV）+ 8K 块 | **128K ✅** | KV **1.688 GiB**（10.67×），峰值 **13.79 GiB**，TPOT **95.5 ms（FP8 的 10.22×）** |
 
-累计消耗：约 12.13 CCU（Colab 算力单元，余额 187.87 / 200）。
+累计消耗：50.50 / 200 CCU（Colab 算力单元，余额 **149.50 / 200**，活跃会话 0）。
+
+## GQA→MLA 渐进蒸馏与低 alpha QLoRA 消融（`r=256, rope=32`, 单卡 L4）
+
+| 实验配置 | Token 量 | WikiText-2 PPL (Teacher=14.61) | 最低 `attn_nmse` | MMLU-200 (Teacher=68.0%) | 训练峰值 VRAM |
+|---|---|---|---|---|---|
+| 零样本 `Variance-Balanced RRR` | 0 | `85.63` | — | — | — |
+| 仅 `kv_a/kv_b` (`fast_poc`, 无 LoRA) | 1.76M | `40.63`（终值 `45.05`） | `1.0598` | `25.5%` | `12.64 GiB` (`4K`) |
+| 未平衡分解 + 低 alpha QLoRA (`q32/o16, alpha=4`) | 1.76M | `34.62`（终值 `35.65`） | `1.0209` | `26.0%` | `12.59 GiB` (`4K`) |
+| **平衡分解 (`v_out_scale` + 列均方根) + 低 alpha QLoRA (`lr=5e-5`)** | 1.76M | **`23.99`**（终值 `24.11`） | **`0.7920`** | **`33.0%`** | `12.59 GiB` (`4K`) |
+| **`scaled_128k` 热启动渐进扩展 (`4K→16K→32K→128K`)** | **12.25M** | **`22.86`** (`4K`) / **`23.05`** (`128K`) | **`0.7845`** | **`34.5%`** | `12.59 → 15.60 → 19.70 → 21.11 GiB` |
+
+> **关键工程发现**：方差平衡 SVD 会把 `96,300×` 尺度失衡留给 `W_A/W_V`（第 0 层 `kv_a=15.41` vs `W_V=0.00016`），将 `1/scale_v` 抽离到不可训练缓冲 `v_out_scale` 并做列均方根平衡后，零样本精度不变而 LoRA 等效更新量放大 **250×**，在单卡 24GB L4 上顺利跑通 128K 梯度窗口蒸馏（峰值 `21.11 GiB`）。
 
 **关键发现升级**：
 - 复查修复 `06_kv_fp8.py` 第 52 行 `past=None` 静默覆盖 bug 后，真实 FP8 KV 确实能把 128K 装进 24GB L4（19.1–20.8 GiB），但每步反量化导致 128K decode 退化到 **~1 tok/s（975.7 ms）** 且 64K 多跳变量追踪精度从 100% 降至 66.7%。
@@ -89,7 +101,7 @@ python scripts/09_ruler_eval.py              # 4K–64K RULER (NIAH + 4-hop VT) 
 python scripts/10_mla_qwen3_sweep.py         # Qwen3-8B MLA 转换扫参 + 128K 吸收解码基准
 python scripts/12_rope_ablation_and_distill.py # RoPE 频选消融 + 单主干 KL+NMSE 蒸馏验证
 python scripts/13_distill_progressive.py --preset smoke  # CPU 全链路渐进蒸馏与断点续训自检
-python scripts/colab_launch_distill.py --new-session --mount-drive --preset full_128k --resume  # 一键 Colab L4 渐进蒸馏
+python scripts/colab_launch_distill.py --new-session --preset scaled_128k --rank 256 --rope-dim 32 --shared 0 --kv-heads-out 32 --q-lora-r 32 --q-lora-alpha 8.0 --o-lora-r 16 --o-lora-alpha 4.0 --lr 5.0e-5 --lora-lr-mult 3.0 --resume  # Colab L4 低 alpha 平衡分解 4K→128K 渐进蒸馏
 ```
 
 脚本自举依赖，输出逐行 flush 的 JSON，可中断后重跑。
@@ -97,14 +109,14 @@ python scripts/colab_launch_distill.py --new-session --mount-drive --preset full
 
 ## 局限（诚实清单）
 
-- **MLA 蒸馏仍处 PoC 阶段**：全量 36 层 MLA 的 128K 显存/延迟优势已实测闭环（KV 1.688 GiB、峰值 13.79 GiB、TPOT 95.5 ms），100 步单主干 KL+NMSE 蒸馏 PoC 将 PPL 从 756.6 降至 53.3，但完整恢复至 Teacher 精度（PPL 14.61 / MMLU 掉分 <1 / 128K NIAH 100%）仍需 Week 5–8 的千万级 token 渐进蒸馏。
+- **MLA 蒸馏仍未完全恢复 Teacher 精度**：引入 `v_out_scale` 平衡分解与低 alpha QLoRA + `4K→16K→32K→128K` 渐进蒸馏（12.25M tokens）已将全量 36 层 `r=256` 模型 PPL 从 `85.63` 压低至 **`22.86`**（`128K` 结束 `23.05`）、MMLU 从 `25.5%` 提至 **`34.5%`**，但距 Teacher（`14.61` PPL / `68.0%` MMLU / `100%` 32K–128K RULER）仍有差距（主要受限于冻结 4-bit MLP 残差漂移、`rope_dim=32` 丢弃 75% 旋转维以及 12.25M 较小预算；`128K` 训练末阶段完成后评测 RULER 时因优化器驻留曾 OOM，已修改脚本在末阶段评测前释放优化器）。
 - **RULER 评测规模精简**：`09_ruler_eval.py` 覆盖 4K–64K 的 NIAH 与 4-hop 变量追踪（每档 3 深度），已量化验证 8K chunk 无损及 FP8 KV 在 64K VT 的精度下降（100% → 66.7%），更细粒度子任务需扩大样本量。
 - **模型单一**：目前实测集中在 Qwen3-8B，第二个模型（Qwen3-4B）泛化验证排在 Week 11。
 - **A100/H100 不可得**：Colab Pro 层级下全部数据来自单卡 L4（24GB）。不同硬件绝对延迟会有差异，但「logits 主导」「FP8 反量化瓶颈」与「矩阵吸收 O(1) 延迟」的架构规律与具体卡无关。
 
 ## 下一步
 
-1. 在 `freq_weighted` 频选与 K/V 方差平衡 SVD 基础上，用 [11_mla_distill.py](scripts/11_mla_distill.py) 启动 Week 5–8 规模化渐进上下文蒸馏（4K→128K，10M–50M tokens），将全量 MLA 模型精度恢复至 Teacher 水平（MMLU 掉分 < 1、128K NIAH 100%）。
+1. 在现有平衡分解 + 低 alpha `q_lora`/`o_lora` 基础上追加 **MLP QLoRA（`gate/up/down`）**、提升 `rope_dim=64` 并扩展至 **50M+ tokens**，将 MMLU 掉分收口至 `< 1` 与恢复 32K–128K RULER NIAH/VT。
 2. 在第二个模型（Qwen3-4B）上做泛化验证并开源 `mlafy` 转换工具。
 
 ## 数据

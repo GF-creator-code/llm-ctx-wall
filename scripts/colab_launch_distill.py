@@ -15,8 +15,10 @@ Example:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -77,6 +79,60 @@ def bundle_mla_zip() -> pathlib.Path:
     return out
 
 
+def upload_file_chunked(
+    session: str,
+    local_path: pathlib.Path,
+    remote_path: str,
+    chunk_mb: int = 20,
+) -> None:
+    """Upload arbitrary-sized files safely over SOCKS5 proxy via chunked transfer + SHA256 reassembly."""
+    rel_remote = remote_path.lstrip("/")
+    abs_remote = "/" + rel_remote
+    chunk_bytes = chunk_mb * 1024 * 1024
+    size = local_path.stat().st_size
+    if size <= chunk_bytes:
+        print(f"[launch] uploading {local_path} -> {rel_remote}", flush=True)
+        run_colab(["upload", "-s", session, str(local_path), rel_remote])
+        return
+
+    data = local_path.read_bytes()
+    sha = hashlib.sha256(data).hexdigest()
+    n_parts = (len(data) + chunk_bytes - 1) // chunk_bytes
+    tmpdir = pathlib.Path(tempfile.mkdtemp(prefix="colab_chunks_"))
+    tag = hashlib.md5(rel_remote.encode("utf-8")).hexdigest()[:8]
+    try:
+        print(
+            f"[launch] chunk-uploading {local_path} ({size} bytes, {n_parts} parts) -> {abs_remote}",
+            flush=True,
+        )
+        for i in range(n_parts):
+            part = tmpdir / f"{tag}.part{i:03d}"
+            part.write_bytes(data[i * chunk_bytes : (i + 1) * chunk_bytes])
+            run_colab(["upload", "-s", session, str(part), f"content/{part.name}"])
+
+        script_path = tmpdir / f"assemble_{tag}.py"
+        script_path.write_text(
+            (
+                "import hashlib, pathlib\n"
+                f"out = pathlib.Path({abs_remote!r})\n"
+                "out.parent.mkdir(parents=True, exist_ok=True)\n"
+                "buf = bytearray()\n"
+                f"for i in range({n_parts}):\n"
+                f"    p = pathlib.Path(f'/content/{tag}.part{{i:03d}}')\n"
+                "    buf.extend(p.read_bytes())\n"
+                "    p.unlink()\n"
+                "out.write_bytes(buf)\n"
+                "got = hashlib.sha256(bytes(buf)).hexdigest()\n"
+                f"assert got == {sha!r}, f'sha mismatch {{got}} != {sha}'\n"
+                "print('ASSEMBLED OK:', out, len(buf), got, flush=True)\n"
+            ),
+            encoding="utf-8",
+        )
+        run_colab(["exec", "-s", session, "-f", str(script_path)])
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
 def main():
     p = argparse.ArgumentParser(description="Launch progressive MLA distillation on Colab L4")
     p.add_argument("--session", default="mla-distill")
@@ -84,17 +140,25 @@ def main():
     p.add_argument("--new-session", action="store_true", help="Create a fresh Colab session first")
     p.add_argument("--restart-kernel", action="store_true", help="Restart remote kernel before exec")
     p.add_argument("--mount-drive", action="store_true", help="Mount Google Drive at /content/drive before exec")
-    p.add_argument("--preset", choices=["fast_poc", "full_128k"], default="fast_poc")
+    p.add_argument("--preset", choices=["fast_poc", "scaled_128k", "full_128k"], default="fast_poc")
     p.add_argument("--model", default="Qwen/Qwen3-8B")
-    p.add_argument("--rank", type=int, default=160)
-    p.add_argument("--rope-dim", type=int, default=64)
-    p.add_argument("--shared", type=int, choices=[0, 1], default=1, help="1=True MLA shared k_pe, 0=per-KV-head")
+    p.add_argument("--rank", type=int, default=256)
+    p.add_argument("--rope-dim", type=int, default=32)
+    p.add_argument("--shared", type=int, choices=[0, 1], default=0, help="1=True MLA shared k_pe, 0=per-KV-head")
     p.add_argument("--kv-heads-out", type=int, default=32)
     p.add_argument("--q-lora-r", type=int, default=32)
     p.add_argument("--o-lora-r", type=int, default=16)
-    p.add_argument("--lr", type=float, default=0.0, help="Override base peak LR (0 = preset default)")
+    p.add_argument("--q-lora-alpha", type=float, default=4.0)
+    p.add_argument("--o-lora-alpha", type=float, default=4.0)
+    p.add_argument("--lora-lr-mult", type=float, default=2.0)
+    p.add_argument("--lr", type=float, default=1.5e-5, help="Override base peak LR (0 = preset default)")
+    p.add_argument("--prefill-chunk", type=int, default=4096)
     p.add_argument("--dataset", default="fineweb_edu")
     p.add_argument("--ckpt-dir", default="/content/mla_progressive_ckpts")
+    p.add_argument("--init-from", default="", help="Remote checkpoint .pt path to warm-start weights from")
+    p.add_argument("--skip-docs", type=int, default=0, help="Streaming docs to skip before packing training sequences")
+    p.add_argument("--upload-init-from", default="", help="Local .pt file to upload to /content/init_mla_weights.pt")
+    p.add_argument("--upload-ckpt", default="", help="Local latest.pt file to upload into <ckpt-dir>/latest.pt for cross-session resume")
     p.add_argument("--resume", action="store_true")
     p.add_argument("--timeout", type=int, default=3600)
     p.add_argument("--stop-after", action="store_true", help="Stop Colab session automatically on completion")
@@ -106,6 +170,21 @@ def main():
     zip_path = bundle_mla_zip()
     print(f"[launch] uploading {zip_path} -> content/mla.zip", flush=True)
     run_colab(["upload", "-s", args.session, str(zip_path), "content/mla.zip"])
+
+    init_from_remote = args.init_from
+    if args.upload_init_from:
+        local_init = pathlib.Path(args.upload_init_from)
+        if not local_init.exists():
+            raise SystemExit(f"Missing --upload-init-from file: {local_init}")
+        upload_file_chunked(args.session, local_init, "/content/init_mla_weights.pt")
+        init_from_remote = "/content/init_mla_weights.pt"
+
+    if args.upload_ckpt:
+        local_ckpt = pathlib.Path(args.upload_ckpt)
+        if not local_ckpt.exists():
+            raise SystemExit(f"Missing --upload-ckpt file: {local_ckpt}")
+        remote_dir = args.ckpt_dir.lstrip("/")
+        upload_file_chunked(args.session, local_ckpt, f"/{remote_dir}/latest.pt")
 
     if args.mount_drive:
         run_colab(["drivemount", "-s", args.session, "/content/drive"])
@@ -123,11 +202,18 @@ def main():
         f"MLA_KV_HEADS_OUT={args.kv_heads_out}",
         f"MLA_QLORA_R={args.q_lora_r}",
         f"MLA_OLORA_R={args.o_lora_r}",
+        f"MLA_QLORA_ALPHA={args.q_lora_alpha}",
+        f"MLA_OLORA_ALPHA={args.o_lora_alpha}",
+        f"MLA_LORA_LR_MULT={args.lora_lr_mult}",
         f"MLA_LR={args.lr}",
+        f"MLA_PREFILL_CHUNK={args.prefill_chunk}",
         f"MLA_DATASET={args.dataset}",
         f"MLA_CKPT_DIR={args.ckpt_dir}",
+        f"MLA_SKIP_DOCS={args.skip_docs}",
         f"MLA_RESUME={'1' if args.resume else '0'}",
     ]
+    if init_from_remote:
+        env_pairs.append(f"MLA_INIT_FROM={init_from_remote}")
     exec_args = ["exec", "-s", args.session, "-f", str(REPO_ROOT / "scripts" / "13_distill_progressive.py")]
     for kv in env_pairs:
         exec_args.extend(["--env", kv])
