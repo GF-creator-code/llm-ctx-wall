@@ -128,9 +128,9 @@ def build_stage_presets(preset: str):
                 seq_len=1024,
                 steps=150,
                 grad_accum=4,
-                lr=8e-5,
+                lr=1.5e-5,
                 kl_weight=1.0,
-                mse_weight=1.5,
+                mse_weight=1.0,
                 ce_weight=0.1,
                 grad_window=0,
                 use_teacher_kl=True,
@@ -142,7 +142,7 @@ def build_stage_presets(preset: str):
                 seq_len=2048,
                 steps=100,
                 grad_accum=4,
-                lr=5e-5,
+                lr=1.0e-5,
                 kl_weight=1.0,
                 mse_weight=0.5,
                 ce_weight=0.1,
@@ -157,7 +157,7 @@ def build_stage_presets(preset: str):
                 seq_len=4096,
                 steps=40,
                 grad_accum=2,
-                lr=2.5e-5,
+                lr=5.0e-6,
                 kl_weight=1.0,
                 mse_weight=0.25,
                 ce_weight=0.1,
@@ -277,6 +277,7 @@ def parse_args():
     parser.add_argument("--ckpt-dir", type=str, default=env.get("MLA_CKPT_DIR", "/content/mla_progressive_ckpts"))
     parser.add_argument("--resume", action="store_true", default=(env.get("MLA_RESUME", "0") == "1"))
     parser.add_argument("--max-steps-override", type=int, default=int(env.get("MLA_MAX_STEPS", "0")))
+    parser.add_argument("--base-lr", type=float, default=float(env.get("MLA_LR", "0")))
     parser.add_argument("--skip-mmlu", action="store_true", default=(env.get("MLA_SKIP_MMLU", "0") == "1"))
     parser.add_argument("--skip-ruler", action="store_true", default=(env.get("MLA_SKIP_RULER", "0") == "1"))
     parser.add_argument("--mmlu-n", type=int, default=int(env.get("MLA_MMLU_N", "200")))
@@ -591,7 +592,7 @@ def main():
     # Single persistent AdamW + monotonic cosine schedule across all stages
     # (avoids inter-stage Adam momentum reset & LR re-spike observed in early PoC)
     total_all_steps = sum(s.steps for s in stages)
-    base_lr = stages[0].lr
+    base_lr = args.base_lr if args.base_lr > 0 else stages[0].lr
     opt = torch.optim.AdamW(trainable, lr=base_lr, weight_decay=0.01)
     global_warmup = max(2, min(30, total_all_steps // 15))
 

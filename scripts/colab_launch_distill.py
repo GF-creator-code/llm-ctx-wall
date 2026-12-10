@@ -92,6 +92,7 @@ def main():
     p.add_argument("--kv-heads-out", type=int, default=32)
     p.add_argument("--q-lora-r", type=int, default=32)
     p.add_argument("--o-lora-r", type=int, default=16)
+    p.add_argument("--lr", type=float, default=0.0, help="Override base peak LR (0 = preset default)")
     p.add_argument("--dataset", default="fineweb_edu")
     p.add_argument("--ckpt-dir", default="/content/mla_progressive_ckpts")
     p.add_argument("--resume", action="store_true")
@@ -122,6 +123,7 @@ def main():
         f"MLA_KV_HEADS_OUT={args.kv_heads_out}",
         f"MLA_QLORA_R={args.q_lora_r}",
         f"MLA_OLORA_R={args.o_lora_r}",
+        f"MLA_LR={args.lr}",
         f"MLA_DATASET={args.dataset}",
         f"MLA_CKPT_DIR={args.ckpt_dir}",
         f"MLA_RESUME={'1' if args.resume else '0'}",

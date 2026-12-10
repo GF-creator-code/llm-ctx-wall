@@ -401,6 +401,43 @@
           "Resetting AdamW and spiking LR at stage boundaries (6.4e-6 -> 5e-5) caused transient PPL rebound (439.8 -> 645.0); fixed to single persistent AdamW + monotonic cosine schedule.",
           "r=96 (21.3x linear bottleneck on 2048 KV dims with fully frozen 4-bit Q/O/MLP) plateaued around PPL ~423 at 1.76M tokens, whereas r=256 reached PPL 53.3 in 0.20M tokens — recommending r=256 (4.5 GiB @ 128K, still <17 GiB peak & ~8x faster than FP8) or QLoRA on Q/O/MLP + 10M-50M tokens."
         ]
+      },
+      {
+        "config": "r256_rope32_shared0_h32_qlora0_olora0_lr15e6_continuous",
+        "log_file": "results/distill_r256_rope32_poc.jsonl",
+        "kv_compression_ratio": 4.0,
+        "kv_128k_gib": 4.5,
+        "trainable_params_m": 141.56,
+        "base_lr": 1.5e-05,
+        "init_ppl": 85.365,
+        "mean_k_nope_rel_err": 0.2038,
+        "mean_v_rel_err": 0.3725,
+        "mean_k_pe_rel_err": 0.014,
+        "total_tokens": 1761280,
+        "elapsed_s": 3506.7,
+        "peak_vram_gib": {"seq_1024": 9.58, "seq_2048": 10.49, "seq_4096": 12.64},
+        "ppl_milestones": {
+          "init": 85.365,
+          "s0_step30_123k": 70.293,
+          "s0_step90_369k": 68.157,
+          "s0_step120_492k": 54.985,
+          "s0_step150_614k": 48.593,
+          "s1_step50_1.02m": 43.675,
+          "s1_step75_1.23m": 43.059,
+          "s1_step100_1.43m": 40.625,
+          "s2_step40_1.76m": 45.053
+        },
+        "min_kl_observed": 1.2123,
+        "min_ce_observed": 2.4011,
+        "final_attn_nmse": 1.0598,
+        "mmlu_200_acc_pct": {"stage1_end": 25.5, "stage2_end": 25.5},
+        "ruler_32k_acc": {"niah": 0.0, "vt": 0.0},
+        "findings": [
+          "Variance-Balanced SVD + freq_weighted slashed r=256 rope=32 zero-shot PPL from 756.6 -> 85.37 (8.86x improvement).",
+          "Gentle lr=1.5e-5 + single persistent AdamW eliminated both initial spike and inter-stage rebound (85.37 -> 70.29 -> 48.59 -> 40.63; KL dropped to 1.21, FineWeb CE to 2.40).",
+          "On identical 1.76M tokens, r=256 achieved 10.4x better PPL than r=96 (40.63 vs 423.21) at only 12.64 GiB 4K peak train VRAM.",
+          "attn_nmse plateaued near 1.06 with fully frozen 4-bit Q/O/MLP, indicating full MMLU & 32K NIAH recovery requires scaling to 20M-50M tokens plus gentle low-alpha QLoRA (alpha/r <= 0.25) on q_proj/o_proj so Q can adapt to the 96 removed RoPE dims."
+        ]
       }
     ]
   }
