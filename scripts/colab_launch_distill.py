@@ -140,7 +140,7 @@ def main():
     p.add_argument("--new-session", action="store_true", help="Create a fresh Colab session first")
     p.add_argument("--restart-kernel", action="store_true", help="Restart remote kernel before exec")
     p.add_argument("--mount-drive", action="store_true", help="Mount Google Drive at /content/drive before exec")
-    p.add_argument("--preset", choices=["fast_poc", "scaled_128k", "full_128k"], default="fast_poc")
+    p.add_argument("--preset", choices=["fast_poc", "scaled_32k", "scaled_128k", "full_128k"], default="fast_poc")
     p.add_argument("--model", default="Qwen/Qwen3-8B")
     p.add_argument("--rank", type=int, default=256)
     p.add_argument("--rope-dim", type=int, default=32)
@@ -150,6 +150,8 @@ def main():
     p.add_argument("--o-lora-r", type=int, default=16)
     p.add_argument("--q-lora-alpha", type=float, default=4.0)
     p.add_argument("--o-lora-alpha", type=float, default=4.0)
+    p.add_argument("--mlp-lora-r", type=int, default=0)
+    p.add_argument("--mlp-lora-alpha", type=float, default=4.0)
     p.add_argument("--lora-lr-mult", type=float, default=2.0)
     p.add_argument("--lr", type=float, default=1.5e-5, help="Override base peak LR (0 = preset default)")
     p.add_argument("--prefill-chunk", type=int, default=4096)
@@ -204,6 +206,8 @@ def main():
         f"MLA_OLORA_R={args.o_lora_r}",
         f"MLA_QLORA_ALPHA={args.q_lora_alpha}",
         f"MLA_OLORA_ALPHA={args.o_lora_alpha}",
+        f"MLA_MLPLORA_R={args.mlp_lora_r}",
+        f"MLA_MLPLORA_ALPHA={args.mlp_lora_alpha}",
         f"MLA_LORA_LR_MULT={args.lora_lr_mult}",
         f"MLA_LR={args.lr}",
         f"MLA_PREFILL_CHUNK={args.prefill_chunk}",

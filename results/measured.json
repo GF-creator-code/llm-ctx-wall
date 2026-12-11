@@ -581,5 +581,94 @@
       "Best WikiText-2 PPL reached 22.86 (+8.25 vs 14.61 Teacher, down from 85.625 zero-shot) and held steady at 23.046 after 128K extension; MMLU-200 rose from 25.5% -> 34.5%.",
       "Remaining gap vs Teacher (MMLU 68.0%, RULER 32K/128K 100%) stems from frozen 4-bit MLP weights amplifying layerwise residual drift, 75% dropped RoPE dims (rope_dim=32 vs 128), and 12.25M total token budget vs 50M-200M literature scale — motivating MLP QLoRA + rope_dim=64 + 50M+ token runs next."
     ]
+  },
+  "w5e_optionA_rope64_mlplora": {
+    "description": "Option A breakthrough: doubling retained RoPE dims (rope_dim=64, shared=0) + toggleable low-alpha MLP QLoRA (gate/up/down, r=16, alpha=4.0, disabled on Teacher forwards) with Balanced RRR (v_out_scale + per-column RMS).",
+    "scripts": ["scripts/13_distill_progressive.py", "mla/qwen3_mla.py", "mla/distill.py"],
+    "config": "r256_rope64_shared0_h32_qlora32a8_olora16a4_mlplora16a4_balanced",
+    "kv_compression_ratio": 2.67,
+    "kv_128k_gib": 6.75,
+    "trainable_params_m": 212.34,
+    "kv_params_m": 169.87,
+    "lora_params_m": 42.47,
+    "teacher_wikitext2_ppl": 14.61,
+    "teacher_mmlu_200_acc_pct": 68.0,
+    "fast_poc": {
+      "log_file": "results/distill_r256_rope64_mlplora_poc.jsonl",
+      "base_lr": 5e-05,
+      "lora_lr_mult": 2.0,
+      "total_tokens": 1761280,
+      "elapsed_s": 4212.0,
+      "init_ppl": 46.899,
+      "best_ppl": 20.56,
+      "end_ppl": 20.823,
+      "min_attn_nmse": 0.5976,
+      "final_attn_nmse": 0.6157,
+      "min_kl_observed": 0.6411,
+      "peak_vram_gib": {"seq_1024": 10.63, "seq_2048": 11.55, "seq_4096": 14.01},
+      "mmlu_200_acc_pct": {"stage1_end": 42.5, "stage2_end": 41.0},
+      "ruler_32k": {
+        "stage1_end": {"niah": 0.333, "vt": 0.333},
+        "stage2_end": {"niah": 0.333, "vt": 0.0}
+      }
+    },
+    "scaled_32k": {
+      "log_file": "results/distill_r256_rope64_mlplora_scaled32k.jsonl",
+      "init_from": "fast_poc best_mla_weights.pt (best_ppl=20.56)",
+      "base_lr": 2e-05,
+      "lora_lr_mult": 2.5,
+      "skip_docs": 1600,
+      "prefill_chunk": 2048,
+      "new_tokens": 7864320,
+      "cumulative_tokens": 9625600,
+      "stages": [
+        {
+          "stage": "s0_align_4k",
+          "seq_len": 4096,
+          "steps": 200,
+          "new_tokens": 3276800,
+          "best_ppl": 19.416,
+          "ppl_delta": 4.806,
+          "min_attn_nmse": 0.6026,
+          "mmlu_200_acc_pct": 43.0,
+          "ruler_32k_acc": {"niah": 0.667, "vt": 0.333},
+          "peak_gib": 13.58,
+          "elapsed_s": 6620.9
+        },
+        {
+          "stage": "s1_extend_16k",
+          "seq_len": 16384,
+          "steps": 60,
+          "new_tokens_cumulative": 5242880,
+          "grad_window": 4096,
+          "end_ppl": 21.216,
+          "mmlu_200_acc_pct": 44.5,
+          "ruler_32k_acc": {"niah": 1.0, "vt": 1.0},
+          "peak_gib": 16.72,
+          "elapsed_s": 10822.0
+        },
+        {
+          "stage": "s2_extend_32k",
+          "seq_len": 32768,
+          "steps": 40,
+          "new_tokens_cumulative": 7864320,
+          "cumulative_tokens_with_poc": 9625600,
+          "grad_window": 4096,
+          "step20_ppl": 22.003,
+          "step40_ppl": 22.331,
+          "step40_kl": 1.1315,
+          "step40_ce": 2.3712,
+          "peak_gib": 20.55,
+          "elapsed_s": 17137.9,
+          "post_stage_ruler_128k": "OOM at 128K expanded prefill (21.50/22.03 GiB due to 6.75 GiB latent cache on rope_dim=64, shared=0); guarded in script to evaluate up to 64K when kv_128k_gib > 5.0"
+        }
+      ],
+      "colab_ccu_remaining": 126.73,
+      "findings": [
+        "Doubling preserved RoPE dims (rope_dim=64 vs 32) cut zero-shot PPL nearly in half (46.899 vs 85.625).",
+        "Adding toggleable low-alpha MLP QLoRA + balanced RRR pushed WikiText-2 PPL down to 19.416 (+4.81 vs Teacher 14.61) and MMLU-200 from 25.5% -> 44.5% (+19.0 pts).",
+        "16K prefix-cached distillation with 25% NIAH/VT mix achieved 100.0% (3/3) 32K RULER S-NIAH and 100.0% (3/3) 32K RULER 4-hop VT retrieval across all three depths (0.1, 0.5, 0.9)."
+      ]
+    }
   }
 }

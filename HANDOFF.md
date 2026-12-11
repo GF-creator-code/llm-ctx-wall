@@ -18,11 +18,11 @@
 | W4d RULER 长上下文精度评测（09） | ✅ 完成（4K–64K NIAH + 4-hop VT，8K chunk 无损，FP8 64K VT 掉至 66.7%） |
 | W5 MLA 层 + 矩阵吸收解码 + CPU 等价验证（07） | ✅ 完成（对照 `DeepseekV2Attention` 误差 `0.0 / 1.19e-7`，`Qwen3MLAAttention` 误差 `<5.7e-7`） |
 | W5 Qwen3-8B MLA 扫参 + RoPE 频选消融 + 128K 实测（10/12） | ✅ 完成（全量 36 层 128K：**KV 1.688 GiB、峰值 13.79 GiB、吸收 TPOT 95.5 ms = FP8 的 10.22×**） |
-| W5+ 全量 36 层单主干 KL+NMSE 蒸馏（11/12/13） | ✅ 已完成低 alpha QLoRA + **权重平衡因子分解 (`v_out_scale`)** + **12.25M token 规模化渐进蒸馏 (`4K→16K→32K→128K`)**：PPL 从零样本 **85.63 → 23.99 (`fast_poc`) → 22.86 (`4K`) → 23.05 (`128K`)**；`attn_nmse` 降至 **0.7845**；MMLU-200 从 **25.5% → 34.5%**；单卡 L4 全程跑通 128K 梯度窗口训练（峰值 **21.11 GiB**）。后续收口需增配 MLP QLoRA + `rope_dim=64` + 50M+ tokens |
-| GitHub 仓库（main） | 🔄 本地已更新平衡低 alpha QLoRA 与 `scaled_128k` 实测（待按需推送） |
+| W5+ 全量 36 层单主干 KL+NMSE 蒸馏（11/12/13） | ✅ 已完成 **Option A (`rope=64` + 可开关 MLP QLoRA)** + 平衡分解四组消融与 `scaled_32k` 扩展：PPL 从零样本 **85.63 → 22.86 (`rope=32`) → `19.42` (`rope=64 + MLP QLoRA`)**；MMLU-200 从 **25.5% → `44.5%` (+19.0%)**；**32K RULER S-NIAH 与 4-hop VT 双双达成 `100% (3/3)`** |
+| GitHub 仓库（main） | 🔄 本地已更新 Option A (`rope=64` + MLP QLoRA) 与 `scaled_32k` 实测（待按需推送） |
 | Cloud 账单账号 + $10/月额度 | ⬜ 阻塞（需本人补地址） |
 
-算力消耗：**50.50 / 200 CCU**（Colab 余额 **149.50**，活跃会话 0）。
+算力消耗：**73.27 / 200 CCU**（Colab 余额 **126.73**，活跃会话 0）。
 
 ## 3. 核心发现（按重要性）
 
@@ -87,6 +87,15 @@
   - `scaled_128k`（热启动接续 `+10.49M`、**累计 `12.25M` tokens**，单卡 24GB L4 `4K → 16K → 32K → 128K`）：`4K` 最优 PPL **`22.86`**（ΔTeacher `+8.25`，最低 `attn_nmse = 0.7845`，MMLU **`34.5%`**, 峰值 `12.59 GiB`）→ `16K` `23.18`（`15.60 GiB`）→ `32K` `23.20`（`19.70 GiB`）→ **`128K` 20 步全完成，`ppl=23.046`（`ce=1.8731`），训练峰值 `21.11 GiB`**（注：第 4 阶段结束后因优化器仍驻留显存，在 128K RULER 评测时曾 OOM，已修改 `13_distill_progressive.py` 在末阶段评测前释放优化器状态）。
 - **剩余差距归因**：冻结 4-bit MLP 逐层放大残差偏移 + `rope_dim=32` 裁剪了 75% RoPE 维度 + 总 token 量仅 12.25M，使 MMLU (`34.5%` vs `68.0%`) 与 32K RULER (`0/3`) 尚待进一步恢复。
 
+### F8｜Option A 突破：`rope_dim=64` + 可开关低 alpha MLP QLoRA 点亮 100% 32K 检索与 19.42 PPL
+
+- **双杠杆协同**：将保留 RoPE 维翻倍（`rope_dim=32 → 64`, `shared=0`）使零样本 PPL 几乎腰斩（`85.625 → `**`46.899`**）；同时在 36 层冻结 4-bit `gate/up/down_proj` 上挂载可开关低 alpha `LoRALinear`（`r=16, alpha=4.0, scale=0.25`，Teacher 前向时自动置 `enabled=False` 保持零失真 Teacher Logits）。
+- **`fast_poc`（1.76M tokens, `4K` 峰值 `14.01 GiB`）**：PPL **`46.90 → 20.56`**，`attn_nmse` 降至 **`0.5976`**，MMLU 跃升至 **`42.5%`**（s2 `41.0%`），并在未训练过 >4K 长序列的情况下首次命中 32K RULER（NIAH `33.3%`, 4-hop VT `33.3%`）。
+- **`scaled_32k`（热启动接续 `+7.86M` / 累计 `9.63M` tokens，`4K → 16K → 32K`）**：
+  - `s0_align_4k`：最优 PPL 进一步压低至 **`19.416`**（仅高于 Teacher `14.61` `+4.81`），MMLU **`43.0%` (`86/200`)**，32K NIAH 升至 `66.7% (2/3)`（峰值 `13.58 GiB`）。
+  - `s1_extend_16k`（混入 `25%` 检索监督）：**`MMLU-200 = 44.5% (89/200)`**（较无 LoRA `25.5%` 净增 `+19.0%`），**32K RULER S-NIAH `100.0% (3/3)`、32K RULER 4-hop VT `100.0% (3/3)`**（`depth=0.1 / 0.5 / 0.9` 全过，峰值 `16.72 GiB`）。
+  - `s2_extend_32k`（全部 40 步完成，`ppl=22.331`, 峰值 `20.55 GiB`；因 `rope=64, shared=0` 128K 潜缓存达 `6.75 GiB`，末阶段评测 128K 展开 KV 时曾 OOM，已在脚本中增加 `kv_128k_gib > 5.0` 时评测上限缩至 64K 的保护）。
+
 ## 4. 杠杆链（全部实测）
 
 | 杠杆 | 上下文墙 | 关键数字 |
@@ -110,7 +119,7 @@
 | **gemini-api CLI 0.6.0** | `C:\Users\25345\.local\bin\gemini-api.exe`；Key 在 OS keychain（`whoami` 显示 `AQ******5g`），明文备份 `draft workspace/out/apikey.txt` |
 | **Gemini CLI 0.72.1** | `C:\Users\25345\AppData\Roaming\npm\gemini`；配置 `~/.gemini/settings.json`（gemini-api-key）+ `~/.gemini/.env`（Key）；另设用户环境变量 `GEMINI_API_KEY` |
 | **Gemini 桌面客户端 1.24.1** | `C:\Users\25345\AppData\Local\Google\Gemini\Gemini.exe`（开始菜单「Gemini」） |
-| **Colab CLI 0.8.1** | `C:\Users\25345\.local\bin\colab.exe`，已授权，余额 149.50 CCU |
+| **Colab CLI 0.8.1** | `C:\Users\25345\.local\bin\colab.exe`，已授权，余额 126.73 CCU |
 | **gh CLI 2.106.1** | `C:\Program Files\GitHub CLI\gh.exe`，已授权 `GF-creator-code`（keyring） |
 | 实测脚本副本 | 本仓库 `scripts/01…06` |
 | API Key 明文 | `draft workspace/out/apikey.txt`（若不想留明文可删，keychain 已有） |

@@ -307,8 +307,8 @@ class StreamingTokenPacker:
         return torch.tensor(seq, dtype=torch.long).unsqueeze(0)
 
 
-def extract_mla_state(mla_attns: list) -> dict:
-    """Serialize compact MLA weights + optional LoRA adapters (CPU bf16/fp32)."""
+def extract_mla_state(mla_attns: list, mlp_modules: Optional[list] = None) -> dict:
+    """Serialize compact MLA weights + optional Attention/MLP LoRA adapters."""
     layers = {}
     for i, m in enumerate(mla_attns):
         entry = {
@@ -324,12 +324,19 @@ def extract_mla_state(mla_attns: list) -> dict:
         if hasattr(m.o_proj, "lora_a"):
             entry["o_lora_a"] = m.o_proj.lora_a.detach().cpu()
             entry["o_lora_b"] = m.o_proj.lora_b.detach().cpu()
+        if mlp_modules is not None:
+            mlp = mlp_modules[i]
+            for proj_name in ("gate_proj", "up_proj", "down_proj"):
+                proj = getattr(mlp, proj_name, None)
+                if hasattr(proj, "lora_a"):
+                    entry[f"mlp_{proj_name}_lora_a"] = proj.lora_a.detach().cpu()
+                    entry[f"mlp_{proj_name}_lora_b"] = proj.lora_b.detach().cpu()
         layers[f"layer_{i}"] = entry
     return layers
 
 
-def load_mla_state(mla_attns: list, layers: dict) -> None:
-    """Restore MLA weights + optional LoRA adapters in place."""
+def load_mla_state(mla_attns: list, layers: dict, mlp_modules: Optional[list] = None) -> None:
+    """Restore MLA weights + optional Attention/MLP LoRA adapters in place."""
     with torch.no_grad():
         for i, m in enumerate(mla_attns):
             sd = layers[f"layer_{i}"]
@@ -347,6 +354,15 @@ def load_mla_state(mla_attns: list, layers: dict) -> None:
             if "o_lora_a" in sd and hasattr(m.o_proj, "lora_a"):
                 m.o_proj.lora_a.copy_(sd["o_lora_a"].to(m.o_proj.lora_a.device, m.o_proj.lora_a.dtype))
                 m.o_proj.lora_b.copy_(sd["o_lora_b"].to(m.o_proj.lora_b.device, m.o_proj.lora_b.dtype))
+            if mlp_modules is not None:
+                mlp = mlp_modules[i]
+                for proj_name in ("gate_proj", "up_proj", "down_proj"):
+                    ak = f"mlp_{proj_name}_lora_a"
+                    bk = f"mlp_{proj_name}_lora_b"
+                    proj = getattr(mlp, proj_name, None)
+                    if ak in sd and hasattr(proj, "lora_a"):
+                        proj.lora_a.copy_(sd[ak].to(proj.lora_a.device, proj.lora_a.dtype))
+                        proj.lora_b.copy_(sd[bk].to(proj.lora_b.device, proj.lora_b.dtype))
 
 
 def save_checkpoint(
@@ -356,10 +372,11 @@ def save_checkpoint(
     optimizer: Optional[torch.optim.Optimizer] = None,
     scheduler=None,
     weights_only_path: Optional[str] = None,
+    mlp_modules: Optional[list] = None,
 ) -> None:
     """Atomic save of full resumable checkpoint (and optional compact inference weights)."""
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    layers = extract_mla_state(mla_attns)
+    layers = extract_mla_state(mla_attns, mlp_modules=mlp_modules)
     payload = {"meta": meta, "layers": layers}
     if optimizer is not None:
         payload["optimizer"] = optimizer.state_dict()
@@ -389,10 +406,11 @@ def load_checkpoint(
     mla_attns: list,
     optimizer: Optional[torch.optim.Optimizer] = None,
     scheduler=None,
+    mlp_modules: Optional[list] = None,
 ) -> dict:
     """Load resumable checkpoint; returns saved `meta` dict."""
     ckpt = torch.load(path, map_location="cpu", weights_only=False)
-    load_mla_state(mla_attns, ckpt["layers"])
+    load_mla_state(mla_attns, ckpt["layers"], mlp_modules=mlp_modules)
     if optimizer is not None and "optimizer" in ckpt:
         optimizer.load_state_dict(ckpt["optimizer"])
     if scheduler is not None and "scheduler" in ckpt:

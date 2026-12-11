@@ -46,10 +46,13 @@ class LoRALinear(nn.Module):
         device = next(base.parameters()).device
         self.lora_a = nn.Parameter(torch.empty(rank, in_features, device=device, dtype=dtype))
         self.lora_b = nn.Parameter(torch.zeros(out_features, rank, device=device, dtype=dtype))
+        self.enabled: bool = True
         nn.init.kaiming_uniform_(self.lora_a, a=math.sqrt(5))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         base_out = self.base(x)
+        if not self.enabled:
+            return base_out
         lora_out = (x @ self.lora_a.to(x.dtype).T @ self.lora_b.to(x.dtype).T) * self.scale
         return base_out + lora_out
 
