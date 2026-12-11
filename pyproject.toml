@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mlafy"
+version = "0.1.0"
+description = "Drop-in GQA-to-MLA architecture conversion, Variance-Balanced RRR initialization, and Matrix-Absorbed Decode for long-context LLM inference on single 24GB GPUs."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [
+  {name = "GF-creator-code"}
+]
+dependencies = [
+  "torch>=2.1.0",
+  "transformers>=4.48.0",
+]
+
+[project.optional-dependencies]
+quant = ["bitsandbytes>=0.46.1", "accelerate>=0.30.0", "datasets>=2.18.0"]
+
+[project.scripts]
+mlafy = "mlafy.cli:main"
+
+[tool.setuptools]
+packages = ["mlafy", "mla"]

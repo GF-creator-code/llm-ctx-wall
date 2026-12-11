@@ -21,7 +21,7 @@
 | W5+ 全量 36 层单主干 KL+NMSE 蒸馏（11/12/13） | ✅ 已完成 **Option A (`rope=64` + 可开关 MLP QLoRA)** + 平衡分解四组消融与 `scaled_32k` 扩展：PPL 从零样本 **85.63 → 22.86 (`rope=32`) → `19.42` (`rope=64 + MLP QLoRA`)**；MMLU-200 从 **25.5% → `44.5%` (+19.0%)**；**32K RULER S-NIAH 与 4-hop VT 双双达成 `100% (3/3)`** |
 | W9–10 转换层数 × `latent_dim` × `shared_k_pe` 消融（14） | ✅ 完成（敏感度证实层 `0–5` 主导 `shared=1` 退化；`shared=0` 36L `6.75 GiB` 在相同 1.76M 预算下以 `20.56 PPL / 42.5% MMLU` 全面优于混合 `last:24 shared=1` `7.88 GiB` 的 `20.80 / 28.5%`；矩阵吸收 128K 加速达 `15.06×`） |
 | W11 第二模型泛化验证：`Qwen/Qwen3-4B`（15） | ✅ 完成（4B 原生 GQA 128K 仍 OOM，全量 MLA `r=128 shared=1` 峰值仅 `9.79 GiB`、TPOT `92.47 ms` 提速 `15.38×`；RoPE 频选陷阱复现 `359.7 → 172.2`；Option A `shared=0` 仅 1.76M tok 即达 PPL `27.58`（Δ+4.41）、MMLU `38.5%`、32K NIAH/VT 双 `33.3%`） |
-| GitHub 仓库（main） | 🔄 本地已更新 Week 9–11 全部消融、泛化实测与新脚本（待按需推送） |
+| GitHub 仓库（main） | 🔄 本地已更新 Week 12 `mlafy` 开源包、技术报告与博客（待按需推送） |
 | Cloud 账单账号 + $10/月额度 | ⬜ 阻塞（需本人补地址） |
 
 算力消耗：**110.63 / 200 CCU**（Colab 余额 **89.37**，活跃会话 0）。
@@ -172,7 +172,7 @@ colab usage                          # 余额与费率
 | 5–8 | 全量转换 + 规模化渐进蒸馏（`freq_weighted` + `v_out_scale` 平衡分解 + 低 alpha QLoRA + `4K→128K` 渐进上下文，12.25M tokens）| ✅ 框架与首轮规模化实测完成（单卡 L4 跑通 128K 训练；PPL `85.6→22.86→23.05`，MMLU `25.5%→34.5%`；待补 MLP QLoRA + `rope=64` + 50M+ tokens 进一步逼近 Teacher） |
 | 9–10 | 消融：转换层数 × latent_dim × 蒸馏数据量 | ✅ 完成（`last:18/24/30/36` × `r=128/256/512` × `shared=0/1` 灵敏度、128K 系统基准与 4 组蒸馏对照） |
 | 11 | 泛化验证：第二个模型（Qwen3-4B）| ✅ 完成（基线 OOM 诊断、RoPE 频选复现、128K 系统实测 `9.79 GiB / 92.47 ms`、`shared=0/1` 蒸馏验证） |
-| 12 | 技术报告 + `mlafy` 工具开源 + 博客 | ⬜ 待进行 |
+| 12 | 技术报告 + `mlafy` 工具开源 + 博客 | ✅ 完成（[`pyproject.toml`](pyproject.toml) + [`mlafy/`](mlafy/) 可安装 CLI/库、[`docs/TECHNICAL_REPORT.md`](docs/TECHNICAL_REPORT.md)、[`docs/BLOG.md`](docs/BLOG.md)） |
 
 **验收**：128K 上下文（✅）、KV ≤2 GiB（✅ 实测 1.688 GiB）、峰值 ≤20.4 GiB（✅ 实测 13.79 GiB）、MMLU 掉分 <1（待规模化蒸馏达成）。
 

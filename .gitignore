@@ -3,5 +3,8 @@ __pycache__/
 *.pt
 *.pth
 *.zip
+*.egg-info/
+build/
+dist/
 .env
 tmp_*

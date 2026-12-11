@@ -111,6 +111,12 @@ TPOT 在 4K/8K/16K 几乎恒定（≈70 ms），32K 才升到 87.6 ms。
 每张 L4（或同级 24GB 卡）上：
 
 ```bash
+# 安装开源工具 mlafy（支持 GQA->MLA 转换、KV 估算与吸收解码数值校验）
+pip install -e .
+mlafy info --rank 128 --rope-dim 64 --shared-k-pe
+mlafy convert --synthetic --convert-layers last:2 --shared-k-pe --output tmp_mlafy.pt
+mlafy verify --synthetic --ckpt tmp_mlafy.pt
+
 # 依赖：torch + transformers 5.x + accelerate + bitsandbytes>=0.46.1 + datasets
 python scripts/01_baseline.py                # 4K→32K 基线（全 logits）
 python scripts/02_wall_naive.py              # 找 naive 模式的 OOM 点
@@ -139,7 +145,13 @@ python scripts/colab_launch_distill.py --new-session --preset scaled_32k --rank 
 
 ## 下一步
 
-1. **Week 12 收口**：整理最终技术报告与博客，并将 GQA→MLA 转换与平衡分解/蒸馏流水线打包开源为 `mlafy` 工具。
+1. **项目 12 周路线已全部收口**：可根据需要将现有 `4b04c9c..HEAD` 改动推送至 GitHub，或基于 `mlafy` 开展更大 token 预算（50M–200M tokens）的后续蒸馏实验。
+
+## 文档与开源成果
+
+- **技术报告**：[`docs/TECHNICAL_REPORT.md`](docs/TECHNICAL_REPORT.md)（完整方法论、显存拆解、矩阵吸收、96,300× 平衡修复与 8B/4B 消融报告）
+- **工程博客**：[`docs/BLOG.md`](docs/BLOG.md)（三个隐形深坑拆解与 `mlafy` 上手指南）
+- **`mlafy` 包与 CLI**：[`pyproject.toml`](pyproject.toml)、[`mlafy/converter.py`](mlafy/converter.py)、[`mlafy/cli.py`](mlafy/cli.py)
 
 ## 数据
 
