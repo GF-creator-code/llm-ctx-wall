@@ -140,8 +140,10 @@ def main():
     p.add_argument("--new-session", action="store_true", help="Create a fresh Colab session first")
     p.add_argument("--restart-kernel", action="store_true", help="Restart remote kernel before exec")
     p.add_argument("--mount-drive", action="store_true", help="Mount Google Drive at /content/drive before exec")
+    p.add_argument("--script", default=str(REPO_ROOT / "scripts" / "13_distill_progressive.py"), help="Remote script path to execute")
     p.add_argument("--preset", choices=["fast_poc", "scaled_32k", "scaled_128k", "full_128k"], default="fast_poc")
     p.add_argument("--model", default="Qwen/Qwen3-8B")
+    p.add_argument("--convert-layers", default="all", help="Layers to convert: all | last:K | first:K | skip:K | odd | even | comma list")
     p.add_argument("--rank", type=int, default=256)
     p.add_argument("--rope-dim", type=int, default=32)
     p.add_argument("--shared", type=int, choices=[0, 1], default=0, help="1=True MLA shared k_pe, 0=per-KV-head")
@@ -198,6 +200,7 @@ def main():
     env_pairs = [
         f"DISTILL_PRESET={args.preset}",
         f"MLA_MODEL={args.model}",
+        f"MLA_CONVERT_LAYERS={args.convert_layers}",
         f"MLA_RANK={args.rank}",
         f"MLA_ROPE={args.rope_dim}",
         f"MLA_SHARED={args.shared}",
@@ -218,7 +221,10 @@ def main():
     ]
     if init_from_remote:
         env_pairs.append(f"MLA_INIT_FROM={init_from_remote}")
-    exec_args = ["exec", "-s", args.session, "-f", str(REPO_ROOT / "scripts" / "13_distill_progressive.py")]
+    script_path = pathlib.Path(args.script)
+    if not script_path.is_absolute():
+        script_path = REPO_ROOT / script_path
+    exec_args = ["exec", "-s", args.session, "-f", str(script_path)]
     for kv in env_pairs:
         exec_args.extend(["--env", kv])
     exec_args.extend(["--timeout", str(args.timeout)])

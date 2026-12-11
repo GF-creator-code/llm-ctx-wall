@@ -380,6 +380,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Progressive-context GQA -> MLA distillation")
     parser.add_argument("--preset", choices=["smoke", "fast_poc", "scaled_32k", "scaled_128k", "full_128k"], default=env.get("DISTILL_PRESET", "scaled_128k"))
     parser.add_argument("--model", type=str, default=env.get("MLA_MODEL", "Qwen/Qwen3-8B"))
+    parser.add_argument("--convert-layers", type=str, default=env.get("MLA_CONVERT_LAYERS", "all"))
     parser.add_argument("--kv-lora-rank", type=int, default=int(env.get("MLA_RANK", "256")))
     parser.add_argument("--rope-dim", type=int, default=int(env.get("MLA_ROPE", "32")))
     parser.add_argument("--shared-k-pe", action="store_true", default=(env.get("MLA_SHARED", "0") == "1"))
@@ -526,6 +527,30 @@ def append_jsonl(path: str, record: dict) -> None:
         f.write(json.dumps(record) + "\n")
 
 
+def parse_convert_layers(spec: str, n_layers: int) -> list[int]:
+    spec = spec.strip().lower()
+    if spec in ("", "all"):
+        return list(range(n_layers))
+    if spec.startswith("last:"):
+        k = int(spec.split(":", 1)[1])
+        return list(range(max(0, n_layers - k), n_layers))
+    if spec.startswith("first:"):
+        k = int(spec.split(":", 1)[1])
+        return list(range(min(n_layers, k)))
+    if spec.startswith("skip:"):
+        k = int(spec.split(":", 1)[1])
+        return list(range(min(n_layers, k), n_layers))
+    if spec == "odd":
+        return [i for i in range(n_layers) if i % 2 == 1]
+    if spec == "even":
+        return [i for i in range(n_layers) if i % 2 == 0]
+    idxs = sorted({int(x.strip()) for x in spec.split(",") if x.strip()})
+    valid = [i for i in idxs if 0 <= i < n_layers]
+    if not valid:
+        raise ValueError(f"No valid layer indices parsed from --convert-layers={spec!r} (n_layers={n_layers})")
+    return valid
+
+
 def main():
     import torch
     from mla.distill import (
@@ -581,13 +606,24 @@ def main():
     teacher_mmlu = None if args.skip_mmlu else eval_mmlu_subset(model, tok, max_questions=args.mmlu_n, device=device)
     print(f"[teacher] ppl={teacher_ppl} mmlu={teacher_mmlu}", flush=True)
 
-    # Convert all layers to Qwen3MLAAttention with Variance-Balanced RRR (FP32 master weights)
+    # Convert selected layers to Qwen3MLAAttention with Variance-Balanced RRR (FP32 master weights)
+    converted_indices = parse_convert_layers(args.convert_layers, n_layers)
+    converted_set = set(converted_indices)
+    num_attn_heads = int(model.config.num_attention_heads)
+    num_kv_heads = int(model.config.num_key_value_heads)
+    effective_kv_heads_out = min(args.kv_heads_out, num_attn_heads)
+    if num_attn_heads % effective_kv_heads_out != 0:
+        effective_kv_heads_out = num_kv_heads
+
     layer_inputs = collect_calib_inputs(model, calib_chunks, device=device)
-    mla_attns = []
+    mla_attns: list[Optional[Qwen3MLAAttention]] = []
     kv_params = []
     lora_params = []
     conv_stats = []
     for i, orig in enumerate(orig_attns):
+        if i not in converted_set:
+            mla_attns.append(None)
+            continue
         x_dtype = torch.bfloat16 if device == "cuda" else torch.float32
         x_c = layer_inputs[i].to(device, dtype=x_dtype)
         mla, st = Qwen3MLAAttention.from_qwen3_attention(
@@ -602,7 +638,7 @@ def main():
             rope_select=args.rope_select,
             balance_kv=(not args.no_balance_kv),
             v_weight=args.v_weight,
-            kv_heads_out=args.kv_heads_out,
+            kv_heads_out=effective_kv_heads_out,
             q_lora_r=args.q_lora_r,
             o_lora_r=args.o_lora_r,
             q_lora_alpha=args.q_lora_alpha,
@@ -645,9 +681,8 @@ def main():
         torch.cuda.empty_cache()
 
     def set_mode(use_mla: bool):
-        src = mla_attns if use_mla else orig_attns
-        for idx, m in enumerate(src):
-            model.model.layers[idx].self_attn = m
+        for idx in converted_indices:
+            model.model.layers[idx].self_attn = mla_attns[idx] if use_mla else orig_attns[idx]
         for ml in mlp_loras:
             ml.enabled = use_mla
 
@@ -661,26 +696,35 @@ def main():
         print(f"[init_from] loaded weights from {args.init_from}", flush=True)
         del init_ckpt
 
-    # Compute exact KV footprint of this MLA geometry
+    # Compute exact KV footprint of this MLA geometry (averaged across converted vs unconverted layers)
     cfg = model.config
     head_dim = getattr(cfg, "head_dim", cfg.hidden_size // cfg.num_attention_heads)
     gqa_elems = 2 * cfg.num_key_value_heads * head_dim
     pe_cache_elems = args.rope_dim if args.shared_k_pe else cfg.num_key_value_heads * args.rope_dim
     mla_elems = args.kv_lora_rank + pe_cache_elems
-    kv_128k_gib = round(n_layers * mla_elems * 2 * 131072 / 2**30, 3)
+    n_converted = len(converted_indices)
+    avg_elems = (n_converted * mla_elems + (n_layers - n_converted) * gqa_elems) / n_layers
+    kv_128k_gib = round(n_layers * avg_elems * 2 * 131072 / 2**30, 3)
     n_trainable_m = round(sum(p.numel() for p in trainable) / 1e6, 2)
     n_kv_m = round(sum(p.numel() for p in kv_params) / 1e6, 2)
     n_lora_m = round(sum(p.numel() for p in lora_params) / 1e6, 2)
 
     set_mode(True)
     ppl_init = eval_wikitext_ppl(model, eval_chunks, device=device)
-    mean_k_err = round(sum(s["k_nope_rel_err"] for s in conv_stats) / n_layers, 4)
-    mean_v_err = round(sum(s["v_rel_err"] for s in conv_stats) / n_layers, 4)
-    mean_pe_err = round(sum(s["k_pe_rel_err"] for s in conv_stats) / n_layers, 4)
+    n_conv_denom = max(1, len(conv_stats))
+    mean_k_err = round(sum(s["k_nope_rel_err"] for s in conv_stats) / n_conv_denom, 4)
+    mean_v_err = round(sum(s["v_rel_err"] for s in conv_stats) / n_conv_denom, 4)
+    mean_pe_err = round(sum(s["k_pe_rel_err"] for s in conv_stats) / n_conv_denom, 4)
     init_report = {
         "event": "init",
-        "kv_compression_ratio": round(gqa_elems / mla_elems, 2),
+        "model": args.model,
+        "convert_layers": args.convert_layers,
+        "n_converted": n_converted,
+        "n_layers": n_layers,
+        "converted_indices": converted_indices,
+        "kv_compression_ratio": round(gqa_elems / avg_elems, 2),
         "kv_128k_gib": kv_128k_gib,
+        "kv_heads_out": effective_kv_heads_out,
         "trainable_params_m": n_trainable_m,
         "kv_params_m": n_kv_m,
         "lora_params_m": n_lora_m,
@@ -748,7 +792,7 @@ def main():
     student_outs: list[Optional[torch.Tensor]] = [None] * n_layers
     cap_mode = {"mode": None}
     hook_handles = []
-    for i in range(n_layers):
+    for i in converted_indices:
         def _th(idx):
             def fn(_m, _in, out):
                 if cap_mode["mode"] == "teacher":
@@ -878,8 +922,13 @@ def main():
                 model.train()
                 model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
                 cap_mode["mode"] = "student" if need_mse else None
+                prev_ckpt_flags = [getattr(ly, "_can_checkpoint_with_cache", False) for ly in model.model.layers]
+                if use_prefix:
+                    for ly in model.model.layers:
+                        ly._can_checkpoint_with_cache = True
                 for m in mla_attns:
-                    m._prefix_cache_override = s_prefix_ro
+                    if m is not None:
+                        m._prefix_cache_override = s_prefix_ro
                 try:
                     ctx_mgr = torch.amp.autocast("cuda", dtype=torch.bfloat16) if use_amp else torch.enable_grad()
                     with ctx_mgr:
@@ -894,13 +943,13 @@ def main():
                     mse_tensor = None
                     if need_mse:
                         mse_acc = torch.zeros((), device=device, dtype=torch.float32)
-                        for l_idx in range(n_layers):
+                        for l_idx in converted_indices:
                             sh = student_outs[l_idx].float()
                             th = teacher_outs[l_idx].float()
                             mse_acc = mse_acc + (sh - th).pow(2).mean() / th.pow(2).mean().clamp(min=1e-4)
                             student_outs[l_idx] = None
                             teacher_outs[l_idx] = None
-                        mse_tensor = mse_acc / n_layers
+                        mse_tensor = mse_acc / max(1, len(converted_indices))
                         acc_mse += mse_tensor.item() / stage.grad_accum
 
                     # 5. Exact Chunked LM-Head KL + CE backward combined with MSE in ONE backward call
@@ -937,8 +986,11 @@ def main():
                     if bwd_tensors:
                         torch.autograd.backward(bwd_tensors, bwd_grads)
                 finally:
+                    for ly, flg in zip(model.model.layers, prev_ckpt_flags):
+                        ly._can_checkpoint_with_cache = flg
                     for m in mla_attns:
-                        m._prefix_cache_override = None
+                        if m is not None:
+                            m._prefix_cache_override = None
 
                 del ids, labels, win_ids, win_labels, s_out, s_hidden, t_hidden, s_prefix_ro, bwd_tensors, bwd_grads
                 if mse_tensor is not None:
@@ -1076,6 +1128,10 @@ def main():
     print(
         "[done] "
         + json.dumps({
+            "model": args.model,
+            "convert_layers": args.convert_layers,
+            "n_converted": n_converted,
+            "n_layers": n_layers,
             "preset": args.preset,
             "global_step": global_step,
             "tokens_seen": tokens_seen,

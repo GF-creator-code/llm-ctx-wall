@@ -30,7 +30,7 @@ logits 是 KV 的 **2.2 倍**。这个发现直接改变了优化的优先级。
 | 3 | **真实 FP8 KV** | `QuantizedCache(backend="fp8")` + 独立进程 + 8K/4K 块 | **128K ✅** | 峰值 **20.78 / 19.12 GiB**，但 128K TPOT 飙至 **975.7 ms**，64K VT 掉至 66.7% |
 | 4 | **全量 36 层 MLA + 矩阵吸收解码** | `Qwen3MLAAttention`（`r=128, rope=64`, bf16 KV）+ 8K 块 | **128K ✅** | KV **1.688 GiB**（10.67×），峰值 **13.79 GiB**，TPOT **95.5 ms（FP8 的 10.22×）** |
 
-累计消耗：73.27 / 200 CCU（Colab 算力单元，余额 **126.73 / 200**，活跃会话 0）。
+累计消耗：110.63 / 200 CCU（Colab 算力单元，余额 **89.37 / 200**，活跃会话 0）。
 
 ## GQA→MLA 渐进蒸馏与低 alpha QLoRA 消融（`r=256`, 单卡 L4）
 
@@ -46,6 +46,24 @@ logits 是 KV 的 **2.2 倍**。这个发现直接改变了优化的优先级。
 > **关键工程发现**：
 > 1. **尺度平衡修复**：方差平衡 SVD 会把 `96,300×` 尺度失衡留给 `W_A/W_V`（第 0 层 `kv_a=15.41` vs `W_V=0.00016`）；将 `1/scale_v` 抽离到不可训练缓冲 `v_out_scale` 并做列均方根平衡后，零样本精度不变而 LoRA 等效更新量放大 **250×**。
 > 2. **Option A 长距检索突破**：将 `rope_dim` 扩至 `64` 并结合可开关 MLP QLoRA（Teacher 前向自动禁用）后，PPL 压低至 **`19.42`**、MMLU-200 达 **`44.5%`**（`+19.0%`），且 **32K RULER S-NIAH 与 4-hop VT 双双达成 `100% (3/3)`**。
+
+## Week 9–10 转换层数 × `latent_dim` × `shared_k_pe` 消融（Qwen3-8B, 单卡 L4）
+
+| 配置 (`rope=64`) | 128K KV | 压缩比 | 128K 峰值 | 128K 吸收 TPOT（提速） | 零样本 PPL | 1.76M 蒸馏 `best_ppl` | MMLU-200 | 32K RULER (NIAH / VT) |
+|---|---|---|---|---|---|---|---|---|
+| `36/36, r=128, shared=1` | **`1.688 GiB`** | **10.67×** | **`13.79 GiB`** | **`95.50 ms`** (`3.05×`) | `1141.13` | `183.42` | `24.0%` | `0% / 0%` |
+| `36/36, r=256, shared=1` | **`2.812 GiB`** | **6.40×** | **`14.42 GiB`** | **`96.49 ms`** (**`15.06×`**) | `719.31` | `107.84` | `26.0%` | `33.3% / 0%` |
+| `last:30, r=256, shared=1` | `5.344 GiB` | `3.37×` | `16.92 GiB` | `119.58 ms` (`10.50×`) | `168.68` | `27.59` | `23.5%` | `0% / 66.7%` |
+| **`36/36, r=256, shared=0`** | `6.750 GiB` | `2.67×` | `18.50 GiB` | `154.52 ms` (`10.91×`) | **`46.90`** | **`20.56`** | **`42.5%`** | `33.3% / 33.3%` |
+| `last:24, r=256, shared=1` | `7.875 GiB` | `2.29×` | `19.42 GiB` | `149.41 ms` (`7.12×`) | `102.10` | `20.80` | `28.5%` | `33.3% / 0%` |
+
+- **敏感度定位**：在 `shared_k_pe=1` 下，仅前 6 层（`0–5`）零样本 PPL 就达 **`125.25`**（第 0 层单层即 **`26.58`**），而中后端 6 层块仅 `16.71–24.96`；但保留分头 RoPE（`shared=0, 36/36, 6.75 GiB`）在更低 128K KV 下全面优于跳过前 12 层的混合 `shared=1`（`last:24, 7.88 GiB`）。
+
+## Week 11 第二模型泛化验证（`Qwen/Qwen3-4B`, 单卡 L4）
+
+- **4B 一样撞 128K KV 墙**：`Qwen3-4B` 4-bit 权重仅 **`2.628 GiB`**，但 36 层 × 8 KV 头在 128K 下 KV 仍达 **`18.0 GiB`**，原生 GQA 在 128K **OOM（21.35 GiB）**；全量 MLA（`r=128, rope=64, shared=1`）将 128K 峰值压至 **`9.79 GiB`**（decode 仅 `4.47 GiB`），吸收 TPOT **`92.47 ms`**（相对展开提速 **`15.38×`**）。
+- **RoPE 频选陷阱跨规模复现**：`norm` (`359.72`) → `high_freq` (`201.21`) → `freq_weighted` (**`172.23`**, ↓2.09×)。
+- **Option A 跨模型蒸馏（Teacher PPL=`23.18`, MMLU=`62.0%`）**：`shared=0` 仅 1.76M tokens 将 PPL 从 `93.04 → `**`27.58`**（Δ`+4.41`），MMLU 升至 **`38.5%`**，32K RULER S-NIAH 与 4-hop VT 均达 **`33.3%`**（训练峰值 `9.64 GiB`）。
 
 **关键发现升级**：
 - 复查修复 `06_kv_fp8.py` 第 52 行 `past=None` 静默覆盖 bug 后，真实 FP8 KV 确实能把 128K 装进 24GB L4（19.1–20.8 GiB），但每步反量化导致 128K decode 退化到 **~1 tok/s（975.7 ms）** 且 64K 多跳变量追踪精度从 100% 降至 66.7%。
@@ -104,6 +122,8 @@ python scripts/09_ruler_eval.py              # 4K–64K RULER (NIAH + 4-hop VT) 
 python scripts/10_mla_qwen3_sweep.py         # Qwen3-8B MLA 转换扫参 + 128K 吸收解码基准
 python scripts/12_rope_ablation_and_distill.py # RoPE 频选消融 + 单主干 KL+NMSE 蒸馏验证
 python scripts/13_distill_progressive.py --preset smoke --mlp-lora-r 8 --mlp-lora-alpha 2.0  # CPU 全链路渐进蒸馏与可开关 MLP QLoRA 自检
+python scripts/14_week9_ablation_diag.py        # Week 9-10 敏感度、零样本网格与混合 128K 系统基准
+python scripts/15_qwen3_4b_bench.py             # Week 11 Qwen3-4B 泛化基线、RoPE 消融与 128K 基准
 python scripts/colab_launch_distill.py --new-session --preset scaled_32k --rank 256 --rope-dim 64 --shared 0 --kv-heads-out 32 --q-lora-r 32 --q-lora-alpha 8.0 --o-lora-r 16 --o-lora-alpha 4.0 --mlp-lora-r 16 --mlp-lora-alpha 4.0 --lr 5.0e-5 --lora-lr-mult 2.0 --prefill-chunk 2048 --resume  # Colab L4 Option A 平衡分解 + MLP QLoRA 渐进蒸馏
 ```
 
@@ -114,13 +134,12 @@ python scripts/colab_launch_distill.py --new-session --preset scaled_32k --rank 
 
 - **MLA 知识精度仍在收敛途中**：引入 `v_out_scale` 平衡分解、`rope_dim=64` 与可开关低 alpha Q/O/MLP QLoRA 后，PPL 已从 `85.63` 压低至 **`19.42`**、MMLU 从 `25.5%` 升至 **`44.5%`**，且 **32K RULER S-NIAH 与 4-hop VT 双双达成 `100% (3/3)`**；但 MMLU（vs Teacher `68.0%`）仍受限于 9.6M 较短训练预算，且 `rope_dim=64, shared=0` 下 `128K` 潜缓存 `6.75 GiB` 在评测 128K 展开激活时会逼近 L4 22GB 上限（已加入 `kv_128k_gib > 5.0` 评测保护）。
 - **RULER 评测规模精简**：`09_ruler_eval.py` 覆盖 4K–64K 的 NIAH 与 4-hop 变量追踪（每档 3 深度），已量化验证 8K chunk 无损及 FP8 KV 在 64K VT 的精度下降（100% → 66.7%），更细粒度子任务需扩大样本量。
-- **模型单一**：目前实测集中在 Qwen3-8B，第二个模型（Qwen3-4B）泛化验证排在 Week 11。
+- **模型已跨规模泛化（8B + 4B）**：已完成第二个模型 `Qwen3-4B` 的全套系统、RoPE 消融与蒸馏泛化验证；Week 12 剩余工作为整理技术报告与打包开源 `mlafy` 工具。
 - **A100/H100 不可得**：Colab Pro 层级下全部数据来自单卡 L4（24GB）。不同硬件绝对延迟会有差异，但「logits 主导」「FP8 反量化瓶颈」与「矩阵吸收 O(1) 延迟」的架构规律与具体卡无关。
 
 ## 下一步
 
-1. **Week 9–11 消融与泛化 / 开源收口**：做转换层数（后 18/24 层 vs 全 36 层）× `latent_dim` × `shared_k_pe` 消融以兼顾 `KV ≤ 2–3 GiB` 与无损 MMLU，并在第二个模型（`Qwen3-4B`）上泛化验证、打包开源 `mlafy` 工具与技术报告。
-2. 在第二个模型（Qwen3-4B）上做泛化验证并开源 `mlafy` 转换工具。
+1. **Week 12 收口**：整理最终技术报告与博客，并将 GQA→MLA 转换与平衡分解/蒸馏流水线打包开源为 `mlafy` 工具。
 
 ## 数据
 

@@ -308,22 +308,24 @@ class StreamingTokenPacker:
 
 
 def extract_mla_state(mla_attns: list, mlp_modules: Optional[list] = None) -> dict:
-    """Serialize compact MLA weights + optional Attention/MLP LoRA adapters."""
+    """Serialize compact MLA weights + optional Attention/MLP LoRA adapters (supports partial-layer hybrid)."""
     layers = {}
     for i, m in enumerate(mla_attns):
-        entry = {
-            "kv_a_proj": m.kv_a_proj.weight.detach().cpu(),
-            "kv_b_proj": m.kv_b_proj.weight.detach().cpu(),
-            "rope_idx": m.rope_idx.detach().cpu(),
-            "nope_idx": m.nope_idx.detach().cpu(),
-            "v_out_scale": m.v_out_scale.detach().cpu(),
-        }
-        if hasattr(m.q_proj, "lora_a"):
-            entry["q_lora_a"] = m.q_proj.lora_a.detach().cpu()
-            entry["q_lora_b"] = m.q_proj.lora_b.detach().cpu()
-        if hasattr(m.o_proj, "lora_a"):
-            entry["o_lora_a"] = m.o_proj.lora_a.detach().cpu()
-            entry["o_lora_b"] = m.o_proj.lora_b.detach().cpu()
+        entry = {}
+        if m is not None and hasattr(m, "kv_a_proj"):
+            entry.update({
+                "kv_a_proj": m.kv_a_proj.weight.detach().cpu(),
+                "kv_b_proj": m.kv_b_proj.weight.detach().cpu(),
+                "rope_idx": m.rope_idx.detach().cpu(),
+                "nope_idx": m.nope_idx.detach().cpu(),
+                "v_out_scale": m.v_out_scale.detach().cpu(),
+            })
+            if hasattr(m.q_proj, "lora_a"):
+                entry["q_lora_a"] = m.q_proj.lora_a.detach().cpu()
+                entry["q_lora_b"] = m.q_proj.lora_b.detach().cpu()
+            if hasattr(m.o_proj, "lora_a"):
+                entry["o_lora_a"] = m.o_proj.lora_a.detach().cpu()
+                entry["o_lora_b"] = m.o_proj.lora_b.detach().cpu()
         if mlp_modules is not None:
             mlp = mlp_modules[i]
             for proj_name in ("gate_proj", "up_proj", "down_proj"):
@@ -331,29 +333,33 @@ def extract_mla_state(mla_attns: list, mlp_modules: Optional[list] = None) -> di
                 if hasattr(proj, "lora_a"):
                     entry[f"mlp_{proj_name}_lora_a"] = proj.lora_a.detach().cpu()
                     entry[f"mlp_{proj_name}_lora_b"] = proj.lora_b.detach().cpu()
-        layers[f"layer_{i}"] = entry
+        if entry:
+            layers[f"layer_{i}"] = entry
     return layers
 
 
 def load_mla_state(mla_attns: list, layers: dict, mlp_modules: Optional[list] = None) -> None:
-    """Restore MLA weights + optional Attention/MLP LoRA adapters in place."""
+    """Restore MLA weights + optional Attention/MLP LoRA adapters in place (supports partial-layer hybrid)."""
     with torch.no_grad():
         for i, m in enumerate(mla_attns):
-            sd = layers[f"layer_{i}"]
-            m.kv_a_proj.weight.copy_(sd["kv_a_proj"].to(m.kv_a_proj.weight.device, m.kv_a_proj.weight.dtype))
-            m.kv_b_proj.weight.copy_(sd["kv_b_proj"].to(m.kv_b_proj.weight.device, m.kv_b_proj.weight.dtype))
-            m.rope_idx.copy_(sd["rope_idx"].to(m.rope_idx.device))
-            m.nope_idx.copy_(sd["nope_idx"].to(m.nope_idx.device))
-            if "v_out_scale" in sd:
-                m.v_out_scale.copy_(sd["v_out_scale"].to(m.v_out_scale.device, m.v_out_scale.dtype))
-            else:
-                m.v_out_scale.fill_(1.0)
-            if "q_lora_a" in sd and hasattr(m.q_proj, "lora_a"):
-                m.q_proj.lora_a.copy_(sd["q_lora_a"].to(m.q_proj.lora_a.device, m.q_proj.lora_a.dtype))
-                m.q_proj.lora_b.copy_(sd["q_lora_b"].to(m.q_proj.lora_b.device, m.q_proj.lora_b.dtype))
-            if "o_lora_a" in sd and hasattr(m.o_proj, "lora_a"):
-                m.o_proj.lora_a.copy_(sd["o_lora_a"].to(m.o_proj.lora_a.device, m.o_proj.lora_a.dtype))
-                m.o_proj.lora_b.copy_(sd["o_lora_b"].to(m.o_proj.lora_b.device, m.o_proj.lora_b.dtype))
+            sd = layers.get(f"layer_{i}")
+            if sd is None:
+                continue
+            if m is not None and "kv_a_proj" in sd:
+                m.kv_a_proj.weight.copy_(sd["kv_a_proj"].to(m.kv_a_proj.weight.device, m.kv_a_proj.weight.dtype))
+                m.kv_b_proj.weight.copy_(sd["kv_b_proj"].to(m.kv_b_proj.weight.device, m.kv_b_proj.weight.dtype))
+                m.rope_idx.copy_(sd["rope_idx"].to(m.rope_idx.device))
+                m.nope_idx.copy_(sd["nope_idx"].to(m.nope_idx.device))
+                if "v_out_scale" in sd:
+                    m.v_out_scale.copy_(sd["v_out_scale"].to(m.v_out_scale.device, m.v_out_scale.dtype))
+                else:
+                    m.v_out_scale.fill_(1.0)
+                if "q_lora_a" in sd and hasattr(m.q_proj, "lora_a"):
+                    m.q_proj.lora_a.copy_(sd["q_lora_a"].to(m.q_proj.lora_a.device, m.q_proj.lora_a.dtype))
+                    m.q_proj.lora_b.copy_(sd["q_lora_b"].to(m.q_proj.lora_b.device, m.q_proj.lora_b.dtype))
+                if "o_lora_a" in sd and hasattr(m.o_proj, "lora_a"):
+                    m.o_proj.lora_a.copy_(sd["o_lora_a"].to(m.o_proj.lora_a.device, m.o_proj.lora_a.dtype))
+                    m.o_proj.lora_b.copy_(sd["o_lora_b"].to(m.o_proj.lora_b.device, m.o_proj.lora_b.dtype))
             if mlp_modules is not None:
                 mlp = mlp_modules[i]
                 for proj_name in ("gate_proj", "up_proj", "down_proj"):

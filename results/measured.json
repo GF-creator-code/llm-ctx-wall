@@ -670,5 +670,255 @@
         "16K prefix-cached distillation with 25% NIAH/VT mix achieved 100.0% (3/3) 32K RULER S-NIAH and 100.0% (3/3) 32K RULER 4-hop VT retrieval across all three depths (0.1, 0.5, 0.9)."
       ]
     }
+  },
+  "w9_10_ablation_matrix": {
+    "description": "Week 9-10 systematic ablation on Qwen/Qwen3-8B (nf4) across conversion layer count (18/24/30/36), latent_dim (128/256/512), shared_k_pe (0 vs 1), and distillation budget (0M vs 1.76M vs 9.63M), plus sensitivity profile and hybrid 128K systems benchmark.",
+    "scripts": [
+      "scripts/14_week9_ablation_diag.py",
+      "scripts/13_distill_progressive.py"
+    ],
+    "diag_log": "results/week9_ablation_diag.jsonl",
+    "teacher_ppl": 14.61,
+    "teacher_mmlu_200_acc_pct": 68.0,
+    "sensitivity_highlights": {
+      "block_6_layers_r256_rope64_shared0_ppl": {
+        "0-5": 16.75,
+        "6-11": 15.85,
+        "12-17": 15.631,
+        "18-23": 15.25,
+        "24-29": 15.871,
+        "30-35": 17.735
+      },
+      "block_6_layers_r256_rope64_shared1_ppl": {
+        "0-5": 125.246,
+        "6-11": 21.188,
+        "12-17": 24.963,
+        "18-23": 19.16,
+        "24-29": 16.815,
+        "30-35": 16.709
+      },
+      "single_layer_shared1_ppl": {
+        "layer_0": 26.577,
+        "layer_1": 14.714,
+        "layer_2": 14.7,
+        "layer_17": 15.14,
+        "layer_35": 15.053
+      }
+    },
+    "systems_128k_chunk8192": [
+      {
+        "config": "full36_r128_rope64_shared1",
+        "kv_128k_gib": 1.688,
+        "kv_compression_ratio": 10.67,
+        "prefill_peak_gib": 13.79,
+        "tpot_absorbed_ms": 95.5,
+        "tpot_expanded_ms": 291.71,
+        "absorption_speedup": 3.05
+      },
+      {
+        "config": "full36_r256_rope64_shared1",
+        "kv_128k_gib": 2.812,
+        "kv_compression_ratio": 6.4,
+        "prefill_peak_gib": 14.42,
+        "decode_peak_absorbed_gib": 9.04,
+        "tpot_absorbed_ms": 96.49,
+        "tpot_expanded_ms": 1453.52,
+        "absorption_speedup": 15.06
+      },
+      {
+        "config": "last30_r256_rope64_shared1",
+        "kv_128k_gib": 5.344,
+        "kv_compression_ratio": 3.37,
+        "prefill_peak_gib": 16.92,
+        "decode_peak_absorbed_gib": 11.72,
+        "tpot_absorbed_ms": 119.58,
+        "tpot_expanded_ms": 1256.03,
+        "absorption_speedup": 10.5
+      },
+      {
+        "config": "full36_r256_rope64_shared0",
+        "kv_128k_gib": 6.75,
+        "kv_compression_ratio": 2.67,
+        "prefill_peak_gib": 18.5,
+        "decode_peak_absorbed_gib": 13.16,
+        "tpot_absorbed_ms": 154.52,
+        "tpot_expanded_ms": 1685.42,
+        "absorption_speedup": 10.91
+      },
+      {
+        "config": "last24_r256_rope64_shared1",
+        "kv_128k_gib": 7.875,
+        "kv_compression_ratio": 2.29,
+        "prefill_peak_gib": 19.42,
+        "decode_peak_absorbed_gib": 14.22,
+        "tpot_absorbed_ms": 149.41,
+        "tpot_expanded_ms": 1063.96,
+        "absorption_speedup": 7.12
+      }
+    ],
+    "distilled_fast_poc_runs": [
+      {
+        "id": "w9a_full36_r256_rope64_shared1",
+        "log_file": "results/distill_w9a_full36_r256_rope64_shared1_poc.jsonl",
+        "n_converted": 36,
+        "rank": 256,
+        "shared_k_pe": true,
+        "kv_128k_gib": 2.812,
+        "kv_compression_ratio": 6.4,
+        "tokens": 1761280,
+        "init_ppl": 719.309,
+        "best_ppl": 107.84,
+        "end_ppl": 107.84,
+        "mmlu_200_acc_pct": 26.0,
+        "ruler_32k_acc": {"niah": 0.333, "vt": 0.0},
+        "peak_gib": 12.47
+      },
+      {
+        "id": "w9b_full36_r128_rope64_shared1",
+        "log_file": "results/distill_w9b_full36_r128_rope64_shared1_poc.jsonl",
+        "n_converted": 36,
+        "rank": 128,
+        "shared_k_pe": true,
+        "kv_128k_gib": 1.688,
+        "kv_compression_ratio": 10.67,
+        "tokens": 1761280,
+        "init_ppl": 1141.133,
+        "best_ppl": 183.424,
+        "end_ppl": 189.807,
+        "mmlu_200_acc_pct": 24.0,
+        "ruler_32k_acc": {"niah": 0.0, "vt": 0.0},
+        "peak_gib": 11.69
+      },
+      {
+        "id": "w9c_last30_r256_rope64_shared1",
+        "log_file": "results/distill_w9c_last30_r256_rope64_shared1_poc.jsonl",
+        "n_converted": 30,
+        "rank": 256,
+        "shared_k_pe": true,
+        "kv_128k_gib": 5.344,
+        "kv_compression_ratio": 3.37,
+        "tokens": 1761280,
+        "init_ppl": 168.675,
+        "best_ppl": 27.589,
+        "end_ppl": 28.38,
+        "mmlu_200_acc_pct": 23.5,
+        "ruler_32k_acc": {"niah": 0.0, "vt": 0.667},
+        "peak_gib": 11.77
+      },
+      {
+        "id": "w9d_last24_r256_rope64_shared1",
+        "log_file": "results/distill_w9d_last24_r256_rope64_shared1_poc.jsonl",
+        "n_converted": 24,
+        "rank": 256,
+        "shared_k_pe": true,
+        "kv_128k_gib": 7.875,
+        "kv_compression_ratio": 2.29,
+        "tokens": 1761280,
+        "init_ppl": 102.101,
+        "best_ppl": 20.803,
+        "end_ppl": 20.803,
+        "mmlu_200_acc_pct": 28.5,
+        "ruler_32k_acc": {"niah": 0.333, "vt": 0.0},
+        "peak_gib": 12.55
+      }
+    ],
+    "findings": [
+      "Sensitivity profiling shows block 0-5 (and specifically layer 0: PPL 26.58 alone) causes the 719.3 zero-shot spike under shared_k_pe=True; skipping layers 0-5 (last:30) drops zero-shot PPL 4.26x (719.3 -> 168.7) and distilled PPL to 27.59 with 66.7% 32K 4-hop VT.",
+      "Under identical 1.76M-token Option A distillation, full-36 per-head RoPE (shared=0, 6.75 GiB @ 128K) beats hybrid shared=1 (last:24, 7.875 GiB @ 128K) in PPL (20.56 vs 20.80), MMLU-200 (42.5% vs 28.5%), and smaller 128K KV cache.",
+      "Matrix absorption accelerates decode up to 15.06x over expanded 32-head MLA at 128K (96.49 ms vs 1453.52 ms on r=256, shared=1)."
+    ]
+  },
+  "w11_qwen3_4b_generalization": {
+    "description": "Week 11 second-model generalization on Qwen/Qwen3-4B (36 layers, hidden_size=2560, 32 Q heads, 8 KV heads, head_dim=128, 2.628 GiB 4-bit weights vs 18.0 GiB 128K GQA KV cache).",
+    "scripts": [
+      "scripts/15_qwen3_4b_bench.py",
+      "scripts/13_distill_progressive.py"
+    ],
+    "bench_log": "results/week11_qwen3_4b_bench.jsonl",
+    "teacher_baseline": {
+      "weight_vram_gib": 2.628,
+      "gqa_kv_128k_gib": 18.0,
+      "teacher_ppl": 23.177,
+      "teacher_mmlu_200_acc_pct": 62.0,
+      "teacher_ruler_32k": {"niah": 1.0, "vt": 1.0},
+      "native_gqa_64k_peak_gib": 14.38,
+      "native_gqa_96k_peak_gib": 20.13,
+      "native_gqa_128k": "OOM (21.35 GiB)"
+    },
+    "rope_ablation_r256_rope32_shared0": {
+      "norm_ppl": 359.718,
+      "high_freq_ppl": 201.206,
+      "freq_weighted_ppl": 172.227
+    },
+    "systems_128k_chunk8192": [
+      {
+        "config": "mla_4b_full36_r128_rope64_shared1",
+        "kv_128k_gib": 1.688,
+        "kv_compression_ratio": 10.67,
+        "prefill_peak_gib": 9.79,
+        "decode_peak_absorbed_gib": 4.47,
+        "tpot_absorbed_ms": 92.47,
+        "tpot_expanded_ms": 1422.24,
+        "absorption_speedup": 15.38
+      },
+      {
+        "config": "mla_4b_full36_r256_rope64_shared1",
+        "kv_128k_gib": 2.812,
+        "kv_compression_ratio": 6.4,
+        "prefill_peak_gib": 10.99,
+        "decode_peak_absorbed_gib": 5.67,
+        "tpot_absorbed_ms": 93.24,
+        "tpot_expanded_ms": 1572.59,
+        "absorption_speedup": 16.87
+      }
+    ],
+    "distillation_runs": [
+      {
+        "id": "w11a_qwen3_4b_full36_r256_rope64_shared0_poc",
+        "log_file": "results/distill_w11a_qwen3_4b_full36_r256_rope64_shared0_poc.jsonl",
+        "kv_128k_gib": 6.75,
+        "kv_compression_ratio": 2.67,
+        "tokens": 1761280,
+        "init_ppl": 93.043,
+        "best_ppl": 27.583,
+        "end_ppl": 27.866,
+        "ppl_delta_vs_teacher": 4.406,
+        "mmlu_200_acc_pct": 38.5,
+        "ruler_32k_acc": {"niah": 0.333, "vt": 0.333},
+        "peak_gib": 9.64
+      },
+      {
+        "id": "w11b_qwen3_4b_full36_r256_rope64_shared1_poc",
+        "log_file": "results/distill_w11b_qwen3_4b_full36_r256_rope64_shared1_poc.jsonl",
+        "kv_128k_gib": 2.812,
+        "kv_compression_ratio": 6.4,
+        "tokens": 1761280,
+        "init_ppl": 2205.275,
+        "best_ppl": 178.395,
+        "end_ppl": 182.799,
+        "mmlu_200_acc_pct": 24.5,
+        "ruler_32k_acc": {"niah": 0.0, "vt": 0.0},
+        "peak_gib": 7.28
+      },
+      {
+        "id": "w11b_qwen3_4b_full36_r256_rope64_shared1_scaled128k_s0_s1",
+        "log_file": "results/distill_w11b_qwen3_4b_full36_r256_rope64_shared1_scaled128k.jsonl",
+        "kv_128k_gib": 2.812,
+        "kv_compression_ratio": 6.4,
+        "tokens_completed": 5242880,
+        "stages_completed": ["s0_align_4k", "s1_extend_16k"],
+        "init_ppl": 2205.275,
+        "best_ppl": 387.122,
+        "s1_end_ppl": 489.419,
+        "mmlu_200_acc_pct": 24.0,
+        "peak_gib": 10.34
+      }
+    ],
+    "colab_ccu_remaining": 89.37,
+    "findings": [
+      "Even at 4B scale (2.63 GiB 4-bit weights), native GQA still hits 18.0 GiB KV at 128K and OOMs on 24GB L4 (21.35 GiB), whereas full-36 MLA brings 128K into 9.79 GiB peak (r=128 shared=1) with O(1) 92.47 ms absorbed TPOT (15.38x speedup).",
+      "The Qwen3 RoPE frequency-inversion trap replicates on Qwen3-4B: freq_weighted (172.23) outperforms high_freq (201.21) and norm (359.72) by 2.09x.",
+      "Option A distillation (shared=0) transfers cleanly to Qwen3-4B in 1.76M tokens: PPL drops 93.04 -> 27.58 (+4.41 vs 23.18 Teacher), MMLU-200 reaches 38.5%, and 32K RULER reaches 33.3% NIAH / 33.3% 4-hop VT."
+    ]
   }
 }
