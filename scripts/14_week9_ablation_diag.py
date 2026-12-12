@@ -373,6 +373,10 @@ def main():
             ("last24_r256_rope64_shared1", layer_sets["last:24"], 256, 64, True, (131072,)),
             ("full36_r256_rope64_shared0", layer_sets["all"], 256, 64, False, (65536, 98304, 131072)),
         ]
+    elif sys_only == ["r512_s0"]:
+        sys_specs = [
+            ("full36_r512_rope64_shared0", layer_sets["all"], 512, 64, False, (65536, 98304, 131072)),
+        ]
     for cfg_name, idxs, rank, rope_dim, shared, targets in sys_specs:
         st = apply_mla_indices(model, orig_attns, layer_inputs, idxs, kv_lora_rank=rank, rope_dim=rope_dim, shared_k_pe=shared)
         for tgt in targets:

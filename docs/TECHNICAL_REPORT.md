@@ -112,10 +112,28 @@ Under `shared_k_pe=True`, converting 6-layer blocks in isolation shows that **la
 
 ---
 
-## 7. Open-Source `mlafy` Package & Limitations
+## 7. A100 `bf16` High-Throughput MMLU Chase & `r=512, rope=64, shared=0` 128K Benchmark
 
-`mlafy` is packaged in `pyproject.toml` (`pip install -e .`) with Python API (`mlafy.convert_qwen3_to_mla`, `MLAConfig`, `save_mlafy_checkpoint`, `load_mlafy_checkpoint`) and CLI (`mlafy info`, `mlafy convert`, `mlafy verify`).
+To push MMLU toward Teacher parity without being bottlenecked by 4-bit `bnb` dequantization on L4 (`546.0 tok/s` at `bsz=8`), we probed and switched to Colab Pro **NVIDIA A100-SXM4-40GB** (`9.59 CCU/hr`) in pure `bf16` (`--no-4bit --batch-size 8`):
+
+| Hardware & Precision | Throughput (`seq=1024, bsz=8`) | CCU Rate | Speedup vs L4 | Tokens per CCU |
+|---|---|---|---|---|
+| L4 24 GB (`4-bit nf4`) | `546.0 tok/s` (`17.82 GiB`) | `2.73 CCU/hr` | `1.00×` | `~720K tok/CCU` |
+| **A100 40 GB (`bf16`)** | **`2,656.7 tok/s` (`31.52 GiB`)** | `9.59 CCU/hr` | **`4.87×`** | **`~997K tok/CCU` (`1.44×`)** |
+
+Using `r=512, rope=64, shared=0` (`9.00 GiB` @ 128K, `2.00×` compression, `q_lora r=64/a=32`, `o/mlp_lora r=32/a=16`):
+- **L4 4-bit 128K Systems Benchmark (`chunk=8192`)**: Fits 128K cleanly on single 24 GB L4 (`20.93 GiB` prefill peak, `15.59 GiB` decode peak) with **`196.16 ms`** absorbed TPOT (**`9.82×`** over `1926.21 ms` expanded MLA, **`4.97×`** faster than GQA FP8 `975.7 ms`).
+- **Distillation Quality (`32.4M` cumulative tokens)**:
+  - **WikiText-2 PPL**: `23.680 → `**`14.424`** (`+0.360` vs pure `bf16` Teacher `14.064`)
+  - **MMLU-200**: `40.0% → `**`64.5% (129/200)`** (`-4.5%` vs `bf16` Teacher `69.0%`, `-3.5%` vs `nf4` Teacher `68.0%`)
+  - **32K RULER (after `16K→32K` retrieval polish)**: **`100.0% (3/3)` S-NIAH** and **`100.0% (3/3)` 4-hop VT**, plus **`33.3% (1/3)`** 64K 4-hop VT.
+
+---
+
+## 8. Open-Source `mlafy` Package, CI, & Limitations
+
+`mlafy` is packaged in `pyproject.toml` (`pip install -e .`) with Python API (`mlafy.convert_qwen3_to_mla`, `MLAConfig`, `save_mlafy_checkpoint`, `load_mlafy_checkpoint`), CLI (`mlafy info`, `mlafy convert`, `mlafy verify`), Hugging Face publisher (`scripts/publish_hf.py` + `docs/HF_MODEL_CARD.md`), and automated CPU `pytest` + GitHub Actions CI (`tests/test_mlafy.py`, `.github/workflows/ci.yml`).
 
 **Honest Limitations**:
-1. **Token Budget**: Best `Qwen3-8B` MMLU-200 reached `44.5%` (vs `68.0%` Teacher) under a `9.63M` token budget; closing the final MMLU gap on `shared=0` or `shared=1` (`1.69–2.81 GiB`) requires larger-scale distillation (50M–200M tokens) outside our 200 CCU budget.
-2. **Hardware Scope**: All GPU measurements were collected on single 24 GB NVIDIA L4 instances (`sdpa` attention, no `flash-attn` wheel for CUDA 13); absolute latencies will differ on A100/H100, though the memory-anatomy ratios and O(1) absorption scaling are hardware-invariant.
+1. **Final 4.5% MMLU Gap**: Under `r=512, rope=64, shared=0` (`2.00×` KV compression), `WikiText-2 PPL` matches the `bf16` Teacher within `+0.36` (`14.424` vs `14.064`) and 32K RULER hits `100%`, while `MMLU-200` reaches `64.5%` vs `69.0%` (`bf16` Teacher) at `32.4M` tokens; closing the last ~3.5–4.5 pts requires either full-parameter / larger-rank MLP adaptation or 100M+ token distillation.
+2. **Hardware Scope**: GPU system numbers are measured on Colab Pro NVIDIA L4 (24 GB, `sdpa`) and A100-SXM4-40GB (`bf16` training); `H100` was unavailable on our tier.

@@ -496,13 +496,49 @@ def build_stage_presets(preset: str):
             ),
         ]
 
+    if preset == "ruler_polish_32k":
+        return [
+            # Stage 0: 16K prefix-cached retrieval polish (50 steps -> 1.64M tok)
+            StageConfig(
+                name="s0_polish_16k",
+                seq_len=16384,
+                steps=50,
+                grad_accum=2,
+                lr=1.5e-5,
+                kl_weight=1.0,
+                mse_weight=0.2,
+                ce_weight=0.1,
+                grad_window=4096,
+                use_teacher_kl=True,
+                niah_mix_prob=0.40,
+                eval_every=25,
+                save_every=25,
+            ),
+            # Stage 1: 32K prefix-cached retrieval polish (30 steps -> 1.97M tok)
+            StageConfig(
+                name="s1_polish_32k",
+                seq_len=32768,
+                steps=30,
+                grad_accum=2,
+                lr=8.0e-6,
+                kl_weight=1.0,
+                mse_weight=0.15,
+                ce_weight=0.1,
+                grad_window=4096,
+                use_teacher_kl=True,
+                niah_mix_prob=0.50,
+                eval_every=15,
+                save_every=15,
+            ),
+        ]
+
     raise ValueError(f"Unknown preset: {preset}")
 
 
 def parse_args():
     env = os.environ
     parser = argparse.ArgumentParser(description="Progressive-context GQA -> MLA distillation")
-    parser.add_argument("--preset", choices=["smoke", "fast_poc", "scaled_32k", "scaled_128k", "full_128k", "mmlu_chase", "mmlu_polish", "mmlu_final"], default=env.get("DISTILL_PRESET", "scaled_128k"))
+    parser.add_argument("--preset", choices=["smoke", "fast_poc", "scaled_32k", "scaled_128k", "full_128k", "mmlu_chase", "mmlu_polish", "mmlu_final", "ruler_polish_32k"], default=env.get("DISTILL_PRESET", "scaled_128k"))
     parser.add_argument("--model", type=str, default=env.get("MLA_MODEL", "Qwen/Qwen3-8B"))
     parser.add_argument("--convert-layers", type=str, default=env.get("MLA_CONVERT_LAYERS", "all"))
     parser.add_argument("--kv-lora-rank", type=int, default=int(env.get("MLA_RANK", "256")))

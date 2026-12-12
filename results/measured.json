@@ -981,12 +981,36 @@
         "best_ppl": 14.424,
         "peak_gib": 33.41,
         "elapsed_s": 1523.8
+      },
+      {
+        "name": "a100_bf16_ruler_polish_35.4m",
+        "log_file": "results/distill_r512_rope64_shared0_a100_ruler_polish.jsonl",
+        "new_tokens": 3604480,
+        "cumulative_tokens": 32440320,
+        "s0_16k_mmlu_200_acc_pct": 64.5,
+        "s0_16k_ruler_32k": {"niah": 1.0, "vt": 1.0},
+        "s1_32k_mmlu_200_acc_pct": 63.0,
+        "s1_32k_ruler_32k": {"niah": 1.0, "vt": 1.0},
+        "s1_32k_ruler_64k": {"niah": 0.0, "vt": 0.333},
+        "best_ppl": 14.424,
+        "peak_gib": 32.42,
+        "elapsed_s": 2175.1
       }
     ],
-    "colab_ccu_remaining": 27.71,
+    "l4_4bit_systems_128k_chunk8192": {
+      "log_file": "results/r512_s0_128k_sys.jsonl",
+      "config": "full36_r512_rope64_shared0",
+      "kv_compression_ratio": 2.0,
+      "results": [
+        {"target": 65536, "kv_cache_gib": 4.5, "prefill_peak_gib": 13.93, "tpot_absorbed_ms": 112.77, "tpot_expanded_ms": 972.54, "absorption_speedup": 8.62},
+        {"target": 98304, "kv_cache_gib": 6.75, "prefill_peak_gib": 17.43, "tpot_absorbed_ms": 154.75, "tpot_expanded_ms": 1439.72, "absorption_speedup": 9.3},
+        {"target": 131072, "kv_cache_gib": 9.0, "prefill_peak_gib": 20.93, "decode_peak_absorbed_gib": 15.59, "tpot_absorbed_ms": 196.16, "tpot_expanded_ms": 1926.21, "absorption_speedup": 9.82}
+      ]
+    },
+    "colab_ccu_remaining": 19.2,
     "findings": [
       "Colab Pro grants access to NVIDIA A100-SXM4-40GB (9.59 CCU/hr); running pure bf16 (--no-4bit, bsz=8) hits 2,656.7 tok/s (4.87x-5.04x wall-clock speedup and 1.44x more tokens per CCU than L4 4-bit).",
-      "With r=512, rope=64, shared=0 (9.00 GiB @ 128K), WikiText-2 PPL matches the bf16 Teacher within +0.36 (14.424 vs 14.064) and MMLU-200 climbs from 40.0% -> 64.0% (within 5.0 pts of 69.0% bf16 Teacher / 4.0 pts of 68.0% nf4 Teacher)."
+      "With r=512, rope=64, shared=0 (9.00 GiB @ 128K, 20.93 GiB L4 peak, 196.16 ms absorbed TPOT = 9.82x vs expanded), WikiText-2 PPL matches the bf16 Teacher within +0.36 (14.424 vs 14.064), MMLU-200 reaches 64.5% (within 4.5 pts of 69.0% bf16 Teacher / 3.5 pts of 68.0% nf4 Teacher), and 32K RULER achieves 100% (3/3) on both S-NIAH and 4-hop VT."
     ]
   }
 }

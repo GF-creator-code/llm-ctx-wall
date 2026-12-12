@@ -30,7 +30,7 @@ logits 是 KV 的 **2.2 倍**。这个发现直接改变了优化的优先级。
 | 3 | **真实 FP8 KV** | `QuantizedCache(backend="fp8")` + 独立进程 + 8K/4K 块 | **128K ✅** | 峰值 **20.78 / 19.12 GiB**，但 128K TPOT 飙至 **975.7 ms**，64K VT 掉至 66.7% |
 | 4 | **全量 36 层 MLA + 矩阵吸收解码** | `Qwen3MLAAttention`（`r=128, rope=64`, bf16 KV）+ 8K 块 | **128K ✅** | KV **1.688 GiB**（10.67×），峰值 **13.79 GiB**，TPOT **95.5 ms（FP8 的 10.22×）** |
 
-累计消耗：172.29 / 200 CCU（Colab 算力单元，余额 **27.71 / 200**，活跃会话 0）。
+累计消耗：180.80 / 200 CCU（Colab 算力单元，余额 **19.20 / 200**，活跃会话 0）。
 
 ## GQA→MLA 渐进蒸馏与低 alpha QLoRA 消融（`r=256`, 单卡 L4）
 
@@ -147,13 +147,13 @@ python scripts/colab_launch_distill.py --new-session --preset scaled_32k --rank 
 
 1. **项目 12 周路线已全部收口**：可根据需要将现有 `4b04c9c..HEAD` 改动推送至 GitHub，或基于 `mlafy` 开展更大 token 预算（50M–200M tokens）的后续蒸馏实验。
 
-- **A100 `bf16` MMLU 追平冲刺（`r=512, rope=64, shared=0`, `9.00 GiB` @ 128K, 31.8M tokens）**：在 Colab Pro 分配到的 **NVIDIA A100-SXM4-40GB** 上启用纯 `bf16`（`--no-4bit --batch-size 8`）后，吞吐从 L4 的 `546 tok/s` 跃升至 **`2,656.7 tok/s`**（提速 `4.87×`，单位 CCU 产出反超 `1.44×`）；WikiText-2 PPL 压低至 **`14.424`**（仅高于 `bf16` Teacher `14.064` **`+0.36`**），MMLU-200 从零样本 **`40.0%` 抬升至 `64.0% (128/200)`**（距 `bf16` Teacher `69.0%` 差 `5.0%`），并在 `16K` 检索收口后恢复 32K NIAH `66.7%` / 4-hop VT `33.3%`。
+- **A100 `bf16` MMLU 追平冲刺与 32K RULER 拉满（`r=512, rope=64, shared=0`, `9.00 GiB` @ 128K, 32.4M tokens）**：在 Colab Pro **NVIDIA A100-SXM4-40GB** 上启用纯 `bf16`（`--no-4bit --batch-size 8`）后，吞吐从 L4 的 `546 tok/s` 跃升至 **`2,656.7 tok/s`**（提速 `4.87×`，单位 CCU 产出反超 `1.44×`）；L4 单卡 128K 实测峰值 **`20.93 GiB`**、吸收 TPOT **`196.16 ms`**（相对展开提速 `9.82×`）；WikiText-2 PPL 压低至 **`14.424`**（仅高于 `bf16` Teacher `14.064` **`+0.36`**），MMLU-200 达 **`64.5% (129/200)`**（距 `bf16` Teacher `69.0%` 差 `4.5%`），且 **`16K→32K` 检索收口后 32K RULER S-NIAH 与 4-hop VT 双双达成 `100% (3/3)`**（64K VT `33.3%`）。
 
 ## 文档与开源成果
 
 - **技术报告**：[`docs/TECHNICAL_REPORT.md`](docs/TECHNICAL_REPORT.md)（完整方法论、显存拆解、矩阵吸收、96,300× 平衡修复与 8B/4B 消融报告）
 - **工程博客**：[`docs/BLOG.md`](docs/BLOG.md)（三个隐形深坑拆解与 `mlafy` 上手指南）
-- **`mlafy` 包与 CLI**：[`pyproject.toml`](pyproject.toml)、[`mlafy/converter.py`](mlafy/converter.py)、[`mlafy/cli.py`](mlafy/cli.py)
+- **`mlafy` 包、CI 与 HF 发布**：[`pyproject.toml`](pyproject.toml)、[`mlafy/converter.py`](mlafy/converter.py)、[`mlafy/cli.py`](mlafy/cli.py)、[`tests/test_mlafy.py`](tests/test_mlafy.py)、[`.github/workflows/ci.yml`](.github/workflows/ci.yml)、[`scripts/publish_hf.py`](scripts/publish_hf.py)
 
 ## 数据
 

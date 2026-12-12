@@ -21,11 +21,12 @@
 | W5+ 全量 36 层单主干 KL+NMSE 蒸馏（11/12/13） | ✅ 已完成 **Option A (`rope=64` + 可开关 MLP QLoRA)** + 平衡分解四组消融与 `scaled_32k` 扩展：PPL 从零样本 **85.63 → 22.86 (`rope=32`) → `19.42` (`rope=64 + MLP QLoRA`)**；MMLU-200 从 **25.5% → `44.5%` (+19.0%)**；**32K RULER S-NIAH 与 4-hop VT 双双达成 `100% (3/3)`** |
 | W9–10 转换层数 × `latent_dim` × `shared_k_pe` 消融（14） | ✅ 完成（敏感度证实层 `0–5` 主导 `shared=1` 退化；`shared=0` 36L `6.75 GiB` 在相同 1.76M 预算下以 `20.56 PPL / 42.5% MMLU` 全面优于混合 `last:24 shared=1` `7.88 GiB` 的 `20.80 / 28.5%`；矩阵吸收 128K 加速达 `15.06×`） |
 | W11 第二模型泛化验证：`Qwen/Qwen3-4B`（15） | ✅ 完成（4B 原生 GQA 128K 仍 OOM，全量 MLA `r=128 shared=1` 峰值仅 `9.79 GiB`、TPOT `92.47 ms` 提速 `15.38×`；RoPE 频选陷阱复现 `359.7 → 172.2`；Option A `shared=0` 仅 1.76M tok 即达 PPL `27.58`（Δ+4.41）、MMLU `38.5%`、32K NIAH/VT 双 `33.3%`） |
-| W12+ A100 `bf16` MMLU 追平冲刺（`r=512, rope=64`, 31.8M tok） | ✅ 完成（Colab Pro 实测分配到 **A100-40GB**；`bf16` `bsz=8` 吞吐 **`2,656.7 tok/s`** = L4 的 `5×`；PPL **`14.424`** 仅差 `bf16` Teacher `14.064` **`+0.36`**；MMLU-200 **`40.0% → 64.0%`**，32K NIAH `66.7%` / VT `33.3%`） |
-| GitHub 仓库（main） | 🔄 本地已更新 A100 `bf16` MMLU 冲刺实测与 `--no-4bit` / `--batch-size` 加速支持（待推送） |
+| W12+ A100 `bf16` MMLU 追平冲刺（`r=512, rope=64`, 32.4M tok） | ✅ 完成（A100 `bf16` `bsz=8` 吞吐 **`2,656.7 tok/s`**；L4 128K 实测 **`9.00 GiB` KV / `20.93 GiB` 峰值 / `196.16 ms` 吸收 TPOT (`9.82×`)**；PPL **`14.424`** 仅差 `bf16` Teacher `+0.36`；MMLU-200 **`64.5% (129/200)`**；32K NIAH/VT 双 **`100% (3/3)`**） |
+| `mlafy` 测试套件 + GitHub Actions CI + HF 发布脚手架 | ✅ 完成（`pytest -v` 5/5 通过、`.github/workflows/ci.yml`、`scripts/publish_hf.py` + `docs/HF_MODEL_CARD.md`） |
+| GitHub 仓库（main） | 🔄 本地已更新最终实测、文档与 CI（待推送） |
 | Cloud 账单账号 + $10/月额度 | ⬜ 阻塞（需本人补地址） |
 
-算力消耗：**172.29 / 200 CCU**（Colab 余额 **27.71**，活跃会话 0）。
+算力消耗：**180.80 / 200 CCU**（Colab 余额 **19.20**，活跃会话 0）。
 
 ## 3. 核心发现（按重要性）
 

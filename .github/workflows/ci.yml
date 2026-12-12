@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  cpu-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies and mlafy
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install "transformers>=4.48.0" pytest
+          pip install --no-deps -e .
+
+      - name: Run pytest suite
+        run: pytest -v
+
+      - name: Run CPU MLA parity & CLI smoke
+        run: |
+          python scripts/07_verify_mla_cpu.py
+          mlafy info --rank 128 --rope-dim 64 --shared-k-pe
+          mlafy convert --synthetic --convert-layers last:2 --shared-k-pe --output tmp_ci_ckpt.pt
+          mlafy verify --synthetic --ckpt tmp_ci_ckpt.pt
+          rm -f tmp_ci_ckpt.pt

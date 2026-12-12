@@ -141,7 +141,7 @@ def main():
     p.add_argument("--restart-kernel", action="store_true", help="Restart remote kernel before exec")
     p.add_argument("--mount-drive", action="store_true", help="Mount Google Drive at /content/drive before exec")
     p.add_argument("--script", default=str(REPO_ROOT / "scripts" / "13_distill_progressive.py"), help="Remote script path to execute")
-    p.add_argument("--preset", choices=["fast_poc", "scaled_32k", "scaled_128k", "full_128k", "mmlu_chase", "mmlu_polish", "mmlu_final"], default="fast_poc")
+    p.add_argument("--preset", choices=["fast_poc", "scaled_32k", "scaled_128k", "full_128k", "mmlu_chase", "mmlu_polish", "mmlu_final", "ruler_polish_32k"], default="fast_poc")
     p.add_argument("--model", default="Qwen/Qwen3-8B")
     p.add_argument("--convert-layers", default="all", help="Layers to convert: all | last:K | first:K | skip:K | odd | even | comma list")
     p.add_argument("--rank", type=int, default=256)
