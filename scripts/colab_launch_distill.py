@@ -141,7 +141,7 @@ def main():
     p.add_argument("--restart-kernel", action="store_true", help="Restart remote kernel before exec")
     p.add_argument("--mount-drive", action="store_true", help="Mount Google Drive at /content/drive before exec")
     p.add_argument("--script", default=str(REPO_ROOT / "scripts" / "13_distill_progressive.py"), help="Remote script path to execute")
-    p.add_argument("--preset", choices=["fast_poc", "scaled_32k", "scaled_128k", "full_128k"], default="fast_poc")
+    p.add_argument("--preset", choices=["fast_poc", "scaled_32k", "scaled_128k", "full_128k", "mmlu_chase", "mmlu_polish", "mmlu_final"], default="fast_poc")
     p.add_argument("--model", default="Qwen/Qwen3-8B")
     p.add_argument("--convert-layers", default="all", help="Layers to convert: all | last:K | first:K | skip:K | odd | even | comma list")
     p.add_argument("--rank", type=int, default=256)
@@ -157,6 +157,9 @@ def main():
     p.add_argument("--lora-lr-mult", type=float, default=2.0)
     p.add_argument("--lr", type=float, default=1.5e-5, help="Override base peak LR (0 = preset default)")
     p.add_argument("--prefill-chunk", type=int, default=4096)
+    p.add_argument("--batch-size", type=int, default=1)
+    p.add_argument("--logit-chunk", type=int, default=128)
+    p.add_argument("--no-4bit", action="store_true", help="Load base model in pure bf16 (recommended on A100-40GB for 5x throughput)")
     p.add_argument("--dataset", default="fineweb_edu")
     p.add_argument("--ckpt-dir", default="/content/mla_progressive_ckpts")
     p.add_argument("--init-from", default="", help="Remote checkpoint .pt path to warm-start weights from")
@@ -164,6 +167,10 @@ def main():
     p.add_argument("--upload-init-from", default="", help="Local .pt file to upload to /content/init_mla_weights.pt")
     p.add_argument("--upload-ckpt", default="", help="Local latest.pt file to upload into <ckpt-dir>/latest.pt for cross-session resume")
     p.add_argument("--resume", action="store_true")
+    p.add_argument("--max-steps-override", type=int, default=0)
+    p.add_argument("--only-stage", type=int, default=-1)
+    p.add_argument("--mmlu-every", type=int, default=0)
+    p.add_argument("--mmlu-mix-prob", type=float, default=0.0)
     p.add_argument("--timeout", type=int, default=3600)
     p.add_argument("--stop-after", action="store_true", help="Stop Colab session automatically on completion")
     args = p.parse_args()
@@ -214,10 +221,17 @@ def main():
         f"MLA_LORA_LR_MULT={args.lora_lr_mult}",
         f"MLA_LR={args.lr}",
         f"MLA_PREFILL_CHUNK={args.prefill_chunk}",
+        f"MLA_BATCH_SIZE={args.batch_size}",
+        f"MLA_LOGIT_CHUNK={args.logit_chunk}",
         f"MLA_DATASET={args.dataset}",
         f"MLA_CKPT_DIR={args.ckpt_dir}",
         f"MLA_SKIP_DOCS={args.skip_docs}",
         f"MLA_RESUME={'1' if args.resume else '0'}",
+        f"MLA_MAX_STEPS={args.max_steps_override}",
+        f"MLA_ONLY_STAGE={args.only_stage}",
+        f"MLA_MMLU_EVERY={args.mmlu_every}",
+        f"MLA_MMLU_MIX_PROB={args.mmlu_mix_prob}",
+        f"MLA_NO_4BIT={'1' if args.no_4bit else '0'}",
     ]
     if init_from_remote:
         env_pairs.append(f"MLA_INIT_FROM={init_from_remote}")

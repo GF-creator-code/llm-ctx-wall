@@ -1,0 +1,6 @@
+{"event": "zeroshot_cand", "rank": 384, "rope_dim": 64, "shared_k_pe": false, "kv_128k_gib": 7.875, "kv_compression_ratio": 2.29, "svd_energy": 0.9381, "k_nope_err": 0.1763, "v_err": 0.2841, "ppl": 29.484, "mmlu": {"n_questions": 200, "acc_pct": 40.5, "correct": 81}}
+{"event": "zeroshot_cand", "rank": 512, "rope_dim": 64, "shared_k_pe": false, "kv_128k_gib": 9.0, "kv_compression_ratio": 2.0, "svd_energy": 0.9627, "k_nope_err": 0.1484, "v_err": 0.2156, "ppl": 23.68, "mmlu": {"n_questions": 200, "acc_pct": 40.0, "correct": 80}}
+{"event": "zeroshot_cand", "rank": 512, "rope_dim": 96, "shared_k_pe": false, "kv_128k_gib": 11.25, "kv_compression_ratio": 1.6, "svd_energy": 0.965, "k_nope_err": 0.122, "v_err": 0.2183, "ppl": 25.39, "mmlu": {"n_questions": 200, "acc_pct": 38.5, "correct": 77}}
+{"event": "throughput", "bsz": 4, "seq_len": 1024, "tok_per_s": 526.9, "peak_gib": 14.22, "status": "ok"}
+{"event": "throughput", "bsz": 8, "seq_len": 1024, "tok_per_s": 546.0, "peak_gib": 17.82, "status": "ok"}
+{"event": "throughput", "bsz": 4, "seq_len": 2048, "tok_per_s": 540.7, "peak_gib": 15.5, "status": "ok"}

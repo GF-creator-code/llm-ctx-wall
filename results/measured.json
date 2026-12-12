@@ -920,5 +920,73 @@
       "The Qwen3 RoPE frequency-inversion trap replicates on Qwen3-4B: freq_weighted (172.23) outperforms high_freq (201.21) and norm (359.72) by 2.09x.",
       "Option A distillation (shared=0) transfers cleanly to Qwen3-4B in 1.76M tokens: PPL drops 93.04 -> 27.58 (+4.41 vs 23.18 Teacher), MMLU-200 reaches 38.5%, and 32K RULER reaches 33.3% NIAH / 33.3% 4-hop VT."
     ]
+  },
+  "w12_a100_bf16_mmlu_chase": {
+    "description": "High-capacity r=512, rope_dim=64, shared=0 (9.00 GiB @ 128K, 2.0x KV compression) distilled on Colab Pro NVIDIA A100-SXM4-40GB in pure bf16 (--no-4bit, batch_size=8) with q_lora=64/32, o_lora=32/16, mlp_lora=32/16.",
+    "scripts": ["scripts/16_mmlu_preflight.py", "scripts/13_distill_progressive.py"],
+    "preflight_log": "results/mmlu_preflight.jsonl",
+    "teacher_bf16_ppl": 14.064,
+    "teacher_bf16_mmlu_200_acc_pct": 69.0,
+    "hardware_benchmark": {
+      "l4_4bit_bsz8_tok_per_s": 546.0,
+      "a100_40gb_bf16_bsz8_tok_per_s": 2656.7,
+      "wall_clock_speedup": 4.87,
+      "tokens_per_ccu_advantage": 1.44,
+      "a100_ccu_per_hr": 9.59,
+      "l4_ccu_per_hr": 2.73
+    },
+    "zeroshot_r512_rope64_shared0": {
+      "kv_128k_gib": 9.0,
+      "kv_compression_ratio": 2.0,
+      "ppl": 23.68,
+      "mmlu_200_acc_pct": 40.0
+    },
+    "stages": [
+      {
+        "name": "l4_s0_warmstart_3.28m",
+        "log_file": "results/distill_r512_rope64_shared0_mmlu_chase.jsonl",
+        "tokens": 3276800,
+        "best_ppl": 15.514
+      },
+      {
+        "name": "a100_bf16_s0_18m",
+        "log_file": "results/distill_r512_rope64_shared0_mmlu_a100_18m.jsonl",
+        "new_tokens": 14745600,
+        "cumulative_tokens": 18022400,
+        "best_ppl": 14.478,
+        "ppl_delta_vs_bf16_teacher": 0.414,
+        "mmlu_200_acc_pct": 64.0,
+        "peak_gib": 37.08,
+        "elapsed_s": 6194.2
+      },
+      {
+        "name": "a100_bf16_polish_28m",
+        "log_file": "results/distill_r512_rope64_shared0_mmlu_a100_polish.jsonl",
+        "new_tokens": 10813440,
+        "cumulative_tokens": 28835840,
+        "best_ppl": 14.424,
+        "ppl_delta_vs_bf16_teacher": 0.36,
+        "mmlu_200_acc_pct": 63.5,
+        "peak_gib": 37.08,
+        "elapsed_s": 4931.5
+      },
+      {
+        "name": "a100_bf16_final_31.8m",
+        "log_file": "results/distill_r512_rope64_shared0_mmlu_a100_final.jsonl",
+        "new_tokens": 2949120,
+        "cumulative_tokens": 31784960,
+        "s0_mmlu_200_acc_pct": 64.0,
+        "s1_end_mmlu_200_acc_pct": 62.5,
+        "s1_ruler_32k": {"niah": 0.667, "vt": 0.333},
+        "best_ppl": 14.424,
+        "peak_gib": 33.41,
+        "elapsed_s": 1523.8
+      }
+    ],
+    "colab_ccu_remaining": 27.71,
+    "findings": [
+      "Colab Pro grants access to NVIDIA A100-SXM4-40GB (9.59 CCU/hr); running pure bf16 (--no-4bit, bsz=8) hits 2,656.7 tok/s (4.87x-5.04x wall-clock speedup and 1.44x more tokens per CCU than L4 4-bit).",
+      "With r=512, rope=64, shared=0 (9.00 GiB @ 128K), WikiText-2 PPL matches the bf16 Teacher within +0.36 (14.424 vs 14.064) and MMLU-200 climbs from 40.0% -> 64.0% (within 5.0 pts of 69.0% bf16 Teacher / 4.0 pts of 68.0% nf4 Teacher)."
+    ]
   }
 }

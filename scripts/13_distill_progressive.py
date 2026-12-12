@@ -372,13 +372,137 @@ def build_stage_presets(preset: str):
             ),
         ]
 
+    if preset == "mmlu_chase":
+        return [
+            # Stage 0: High-throughput 1K bulk alignment (with --batch-size 4 -> 16,384 tok/step; 1200 steps = 19.66M tok)
+            StageConfig(
+                name="s0_bulk_1k",
+                seq_len=1024,
+                steps=1200,
+                grad_accum=4,
+                lr=5.0e-5,
+                kl_weight=1.0,
+                mse_weight=0.5,
+                ce_weight=0.1,
+                grad_window=0,
+                use_teacher_kl=True,
+                niah_mix_prob=0.0,
+                eval_every=50,
+                save_every=50,
+            ),
+            # Stage 1: Mid-context 2K alignment (with --batch-size 4, grad_accum=2 -> 16,384 tok/step; 400 steps = 6.55M tok)
+            StageConfig(
+                name="s1_mid_2k",
+                seq_len=2048,
+                steps=400,
+                grad_accum=2,
+                lr=2.0e-5,
+                kl_weight=1.0,
+                mse_weight=0.25,
+                ce_weight=0.1,
+                grad_window=0,
+                use_teacher_kl=True,
+                niah_mix_prob=0.15,
+                eval_every=50,
+                save_every=50,
+            ),
+            # Stage 2: 16K prefix-cached retrieval polish (40 steps = 1.31M tok)
+            StageConfig(
+                name="s2_polish_16k",
+                seq_len=16384,
+                steps=40,
+                grad_accum=2,
+                lr=5.0e-6,
+                kl_weight=1.0,
+                mse_weight=0.15,
+                ce_weight=0.1,
+                grad_window=4096,
+                use_teacher_kl=True,
+                niah_mix_prob=0.35,
+                eval_every=20,
+                save_every=20,
+            ),
+        ]
+
+    if preset == "mmlu_polish":
+        return [
+            # Stage 0: MMLU auxiliary_train + FineWeb-Edu 1K KL alignment (300 steps x 32K tok = 9.83M tok @ bsz=8)
+            StageConfig(
+                name="s0_mmlu_1k",
+                seq_len=1024,
+                steps=300,
+                grad_accum=4,
+                lr=3.0e-5,
+                kl_weight=1.0,
+                mse_weight=0.4,
+                ce_weight=0.1,
+                grad_window=0,
+                use_teacher_kl=True,
+                niah_mix_prob=0.0,
+                eval_every=100,
+                save_every=100,
+            ),
+            # Stage 1: 16K prefix-cached retrieval polish (30 steps = 0.98M tok)
+            StageConfig(
+                name="s1_polish_16k",
+                seq_len=16384,
+                steps=30,
+                grad_accum=2,
+                lr=5.0e-6,
+                kl_weight=1.0,
+                mse_weight=0.15,
+                ce_weight=0.1,
+                grad_window=4096,
+                use_teacher_kl=True,
+                niah_mix_prob=0.35,
+                eval_every=15,
+                save_every=15,
+            ),
+        ]
+
+    if preset == "mmlu_final":
+        return [
+            # Stage 0: High-density 512-tok MMLU auxiliary_train + FineWeb KL alignment (60 steps @ bsz=8 -> 0.98M tok)
+            StageConfig(
+                name="s0_mmlu_512",
+                seq_len=512,
+                steps=60,
+                grad_accum=4,
+                lr=2.0e-5,
+                kl_weight=1.0,
+                mse_weight=0.4,
+                ce_weight=0.1,
+                grad_window=0,
+                use_teacher_kl=True,
+                niah_mix_prob=0.0,
+                eval_every=30,
+                save_every=30,
+            ),
+            # Stage 1: 16K prefix-cached retrieval polish at effective LR=1.5e-5 (60 steps -> 1.97M tok)
+            StageConfig(
+                name="s1_polish_16k",
+                seq_len=16384,
+                steps=60,
+                grad_accum=2,
+                lr=1.5e-5,
+                kl_weight=1.0,
+                mse_weight=0.2,
+                ce_weight=0.1,
+                grad_window=4096,
+                use_teacher_kl=True,
+                niah_mix_prob=0.35,
+                eval_every=30,
+                save_every=30,
+            ),
+        ]
+
     raise ValueError(f"Unknown preset: {preset}")
 
 
 def parse_args():
     env = os.environ
     parser = argparse.ArgumentParser(description="Progressive-context GQA -> MLA distillation")
-    parser.add_argument("--preset", choices=["smoke", "fast_poc", "scaled_32k", "scaled_128k", "full_128k"], default=env.get("DISTILL_PRESET", "scaled_128k"))
+    parser.add_argument("--preset", choices=["smoke", "fast_poc", "scaled_32k", "scaled_128k", "full_128k", "mmlu_chase", "mmlu_polish", "mmlu_final"], default=env.get("DISTILL_PRESET", "scaled_128k"))
     parser.add_argument("--model", type=str, default=env.get("MLA_MODEL", "Qwen/Qwen3-8B"))
     parser.add_argument("--convert-layers", type=str, default=env.get("MLA_CONVERT_LAYERS", "all"))
     parser.add_argument("--kv-lora-rank", type=int, default=int(env.get("MLA_RANK", "256")))
@@ -388,6 +512,7 @@ def parse_args():
     parser.add_argument("--kv-heads-out", type=int, default=int(env.get("MLA_KV_HEADS_OUT", "32")))
     parser.add_argument("--rope-select", choices=["freq_weighted", "high_freq", "norm"], default=env.get("MLA_ROPE_SELECT", "freq_weighted"))
     parser.add_argument("--no-balance-kv", action="store_true", default=(env.get("MLA_NO_BALANCE_KV", "0") == "1"))
+    parser.add_argument("--no-4bit", action="store_true", default=(env.get("MLA_NO_4BIT", "0") == "1"))
     parser.add_argument("--v-weight", type=float, default=float(env.get("MLA_V_WEIGHT", "1.5")))
     parser.add_argument("--q-lora-r", type=int, default=int(env.get("MLA_QLORA_R", "0")))
     parser.add_argument("--o-lora-r", type=int, default=int(env.get("MLA_OLORA_R", "0")))
@@ -398,6 +523,7 @@ def parse_args():
     parser.add_argument("--lora-lr-mult", type=float, default=float(env.get("MLA_LORA_LR_MULT", "2.0")))
     parser.add_argument("--logit-chunk", type=int, default=int(env.get("MLA_LOGIT_CHUNK", "128")))
     parser.add_argument("--prefill-chunk", type=int, default=int(env.get("MLA_PREFILL_CHUNK", "4096")))
+    parser.add_argument("--batch-size", type=int, default=int(env.get("MLA_BATCH_SIZE", "1")))
     parser.add_argument("--dataset", choices=["fineweb_edu", "wikitext", "local_jsonl", "synthetic"], default=env.get("MLA_DATASET", "fineweb_edu"))
     parser.add_argument("--local-jsonl", type=str, default=env.get("MLA_LOCAL_JSONL", None))
     parser.add_argument("--ckpt-dir", type=str, default=env.get("MLA_CKPT_DIR", "/content/mla_progressive_ckpts"))
@@ -405,6 +531,9 @@ def parse_args():
     parser.add_argument("--skip-docs", type=int, default=int(env.get("MLA_SKIP_DOCS", "0")))
     parser.add_argument("--resume", action="store_true", default=(env.get("MLA_RESUME", "0") == "1"))
     parser.add_argument("--max-steps-override", type=int, default=int(env.get("MLA_MAX_STEPS", "0")))
+    parser.add_argument("--only-stage", type=int, default=int(env.get("MLA_ONLY_STAGE", "-1")))
+    parser.add_argument("--mmlu-every", type=int, default=int(env.get("MLA_MMLU_EVERY", "0")))
+    parser.add_argument("--mmlu-mix-prob", type=float, default=float(env.get("MLA_MMLU_MIX_PROB", "0.0")))
     parser.add_argument("--base-lr", type=float, default=float(env.get("MLA_LR", "0")))
     parser.add_argument("--skip-mmlu", action="store_true", default=(env.get("MLA_SKIP_MMLU", "0") == "1"))
     parser.add_argument("--skip-ruler", action="store_true", default=(env.get("MLA_SKIP_RULER", "0") == "1"))
@@ -464,12 +593,17 @@ def load_model_and_data(args, device: str):
     from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
     tok = AutoTokenizer.from_pretrained(args.model)
-    bnb = BitsAndBytesConfig(
-        load_in_4bit=True, bnb_4bit_compute_dtype=torch.bfloat16, bnb_4bit_quant_type="nf4"
-    )
-    model = AutoModelForCausalLM.from_pretrained(
-        args.model, quantization_config=bnb, device_map={"": 0}, attn_implementation="sdpa"
-    ).eval()
+    if args.no_4bit:
+        model = AutoModelForCausalLM.from_pretrained(
+            args.model, dtype=torch.bfloat16, device_map={"": 0}, attn_implementation="sdpa"
+        ).eval()
+    else:
+        bnb = BitsAndBytesConfig(
+            load_in_4bit=True, bnb_4bit_compute_dtype=torch.bfloat16, bnb_4bit_quant_type="nf4"
+        )
+        model = AutoModelForCausalLM.from_pretrained(
+            args.model, quantization_config=bnb, device_map={"": 0}, attn_implementation="sdpa"
+        ).eval()
 
     ds_train = load_dataset("Salesforce/wikitext", "wikitext-2-raw-v1", split="train")
     ds_test = load_dataset("Salesforce/wikitext", "wikitext-2-raw-v1", split="test")
@@ -784,6 +918,7 @@ def main():
         local_jsonl=args.local_jsonl,
         seed=args.seed,
         skip_docs=skip_docs,
+        mmlu_mix_prob=args.mmlu_mix_prob,
     )
     rng = random.Random(args.seed + global_step)
 
@@ -844,6 +979,8 @@ def main():
         resume_sched_state = None
 
     for stage_idx in range(start_stage, len(stages)):
+        if args.only_stage >= 0 and stage_idx != args.only_stage:
+            continue
         stage = stages[stage_idx]
         first_step = start_step_in_stage + 1 if stage_idx == start_stage else 1
         if first_step > stage.steps:
@@ -859,12 +996,27 @@ def main():
         for step in range(first_step, stage.steps + 1):
             opt.zero_grad(set_to_none=True)
             acc_kl, acc_mse, acc_ce = 0.0, 0.0, 0.0
+            use_prefix = stage.grad_window > 0 and stage.seq_len > stage.grad_window
+            micro_bsz = 1 if use_prefix else max(1, args.batch_size)
 
             for _micro in range(stage.grad_accum):
                 if stage.niah_mix_prob > 0.0 and rng.random() < stage.niah_mix_prob:
-                    ids_cpu, labels_cpu = build_synthetic_retrieval_sample(tok, stage.seq_len, rng)
+                    if micro_bsz == 1:
+                        ids_cpu, labels_cpu = build_synthetic_retrieval_sample(tok, stage.seq_len, rng)
+                    else:
+                        seq_list, lbl_list = [], []
+                        for bi in range(micro_bsz):
+                            if bi == 0 or rng.random() < stage.niah_mix_prob:
+                                si, sl = build_synthetic_retrieval_sample(tok, stage.seq_len, rng)
+                            else:
+                                si = packer.next_sequence(stage.seq_len)
+                                sl = si.clone()
+                            seq_list.append(si)
+                            lbl_list.append(sl)
+                        ids_cpu = torch.cat(seq_list, dim=0)
+                        labels_cpu = torch.cat(lbl_list, dim=0)
                 else:
-                    ids_cpu = packer.next_sequence(stage.seq_len)
+                    ids_cpu = packer.next_batch(micro_bsz, stage.seq_len)
                     labels_cpu = ids_cpu.clone()
 
                 ids = ids_cpu.to(device)
@@ -872,7 +1024,6 @@ def main():
                 need_mse = stage.mse_weight > 0.0 and stage.use_teacher_kl
                 need_lm = (stage.kl_weight > 0.0 and stage.use_teacher_kl) or (stage.ce_weight > 0.0)
 
-                use_prefix = stage.grad_window > 0 and stage.seq_len > stage.grad_window
                 if use_prefix:
                     prefix_len = stage.seq_len - stage.grad_window
                     prefix_ids = ids[:, :prefix_len]
@@ -1002,7 +1153,7 @@ def main():
             opt.step()
             sched.step()
             global_step += 1
-            tokens_seen += stage.tokens_per_step
+            tokens_seen += stage.seq_len * micro_bsz * stage.grad_accum
 
             do_eval = (step % stage.eval_every == 0) or (step == stage.steps)
             do_save = (step % stage.save_every == 0) or (step == stage.steps)
@@ -1046,6 +1197,10 @@ def main():
                 if improved:
                     best_ppl = ppl_now
                 if do_eval:
+                    if (not args.skip_mmlu) and args.mmlu_every > 0 and (step % args.mmlu_every == 0):
+                        meta["mmlu"] = eval_mmlu_subset(model, tok, max_questions=args.mmlu_n, device=device)
+                        if teacher_mmlu is not None:
+                            meta["mmlu_delta"] = round(meta["mmlu"]["acc_pct"] - teacher_mmlu["acc_pct"], 2)
                     print("[step] " + json.dumps(meta), flush=True)
                     append_jsonl(log_path, meta)
                 if do_save:
@@ -1098,7 +1253,7 @@ def main():
             "ppl": eval_wikitext_ppl(model, eval_chunks, device=device),
             "best_ppl": best_ppl,
         }
-        do_gate = (stage_idx >= 1) or (stage.seq_len >= 4096)
+        do_gate = (stage_idx >= 1) or (stage.seq_len >= 4096) or (stage.steps >= 200)
         if not args.skip_mmlu and do_gate:
             stage_summary["mmlu"] = eval_mmlu_subset(model, tok, max_questions=args.mmlu_n, device=device)
             if teacher_mmlu is not None:

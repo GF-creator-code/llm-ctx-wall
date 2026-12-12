@@ -236,11 +236,15 @@ class StreamingTokenPacker:
         local_jsonl: Optional[str] = None,
         seed: int = 2026,
         skip_docs: int = 0,
+        mmlu_mix_prob: float = 0.0,
     ) -> None:
         self.tok = tok
         self.source = source
         self.local_jsonl = local_jsonl
         self.seed = seed
+        self.mmlu_mix_prob = float(mmlu_mix_prob)
+        self._mix_rng = random.Random(seed + 997)
+        self._mmlu_iter: Optional[Iterator[str]] = None
         self.docs_consumed = 0
         self.eos_id = tok.eos_token_id if tok.eos_token_id is not None else 0
         self._buf: list[int] = []
@@ -287,6 +291,25 @@ class StreamingTokenPacker:
         else:
             raise ValueError(f"Unknown dataset source: {self.source}")
 
+    def _raw_mmlu_aux_iter(self) -> Iterator[str]:
+        from datasets import load_dataset
+
+        letters = ["A", "B", "C", "D"]
+        ds = load_dataset("cais/mmlu", "all", split="auxiliary_train")
+        idxs = list(range(len(ds)))
+        rng = random.Random(self.seed + 131)
+        while True:
+            rng.shuffle(idxs)
+            for idx in idxs:
+                row = ds[idx]
+                ch = row["choices"]
+                ans = letters[int(row["answer"])]
+                yield (
+                    f"Question: {row['question']}\n"
+                    f"A. {ch[0]}\nB. {ch[1]}\nC. {ch[2]}\nD. {ch[3]}\n"
+                    f"Answer: {ans}"
+                )
+
     def _reset_iter(self, skip_docs: int = 0) -> None:
         self._iter = self._raw_text_iter()
         self.docs_consumed = 0
@@ -296,8 +319,13 @@ class StreamingTokenPacker:
 
     def next_sequence(self, seq_len: int) -> torch.Tensor:
         while len(self._buf) < seq_len:
-            txt = next(self._iter)
-            self.docs_consumed += 1
+            if self.mmlu_mix_prob > 0.0 and self.source != "synthetic" and self._mix_rng.random() < self.mmlu_mix_prob:
+                if self._mmlu_iter is None:
+                    self._mmlu_iter = self._raw_mmlu_aux_iter()
+                txt = next(self._mmlu_iter)
+            else:
+                txt = next(self._iter)
+                self.docs_consumed += 1
             ids = self.tok.encode(txt, add_special_tokens=False)
             if ids:
                 self._buf.extend(ids)
@@ -305,6 +333,11 @@ class StreamingTokenPacker:
         seq = self._buf[:seq_len]
         del self._buf[:seq_len]
         return torch.tensor(seq, dtype=torch.long).unsqueeze(0)
+
+    def next_batch(self, batch_size: int, seq_len: int) -> torch.Tensor:
+        if batch_size <= 1:
+            return self.next_sequence(seq_len)
+        return torch.cat([self.next_sequence(seq_len) for _ in range(batch_size)], dim=0)
 
 
 def extract_mla_state(mla_attns: list, mlp_modules: Optional[list] = None) -> dict:

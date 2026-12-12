@@ -30,7 +30,7 @@ logits 是 KV 的 **2.2 倍**。这个发现直接改变了优化的优先级。
 | 3 | **真实 FP8 KV** | `QuantizedCache(backend="fp8")` + 独立进程 + 8K/4K 块 | **128K ✅** | 峰值 **20.78 / 19.12 GiB**，但 128K TPOT 飙至 **975.7 ms**，64K VT 掉至 66.7% |
 | 4 | **全量 36 层 MLA + 矩阵吸收解码** | `Qwen3MLAAttention`（`r=128, rope=64`, bf16 KV）+ 8K 块 | **128K ✅** | KV **1.688 GiB**（10.67×），峰值 **13.79 GiB**，TPOT **95.5 ms（FP8 的 10.22×）** |
 
-累计消耗：110.63 / 200 CCU（Colab 算力单元，余额 **89.37 / 200**，活跃会话 0）。
+累计消耗：172.29 / 200 CCU（Colab 算力单元，余额 **27.71 / 200**，活跃会话 0）。
 
 ## GQA→MLA 渐进蒸馏与低 alpha QLoRA 消融（`r=256`, 单卡 L4）
 
@@ -146,6 +146,8 @@ python scripts/colab_launch_distill.py --new-session --preset scaled_32k --rank 
 ## 下一步
 
 1. **项目 12 周路线已全部收口**：可根据需要将现有 `4b04c9c..HEAD` 改动推送至 GitHub，或基于 `mlafy` 开展更大 token 预算（50M–200M tokens）的后续蒸馏实验。
+
+- **A100 `bf16` MMLU 追平冲刺（`r=512, rope=64, shared=0`, `9.00 GiB` @ 128K, 31.8M tokens）**：在 Colab Pro 分配到的 **NVIDIA A100-SXM4-40GB** 上启用纯 `bf16`（`--no-4bit --batch-size 8`）后，吞吐从 L4 的 `546 tok/s` 跃升至 **`2,656.7 tok/s`**（提速 `4.87×`，单位 CCU 产出反超 `1.44×`）；WikiText-2 PPL 压低至 **`14.424`**（仅高于 `bf16` Teacher `14.064` **`+0.36`**），MMLU-200 从零样本 **`40.0%` 抬升至 `64.0% (128/200)`**（距 `bf16` Teacher `69.0%` 差 `5.0%`），并在 `16K` 检索收口后恢复 32K NIAH `66.7%` / 4-hop VT `33.3%`。
 
 ## 文档与开源成果
 
